@@ -80,21 +80,29 @@ async function hashPassword(password, salt) {
   return combined;
 }
 
-// HÀM TỰ ĐỘNG SINH TÊN ĐĂNG NHẬP CHUẨN HÓA CHO 94 TRẠM Y TẾ XÃ/PHƯỜNG
-function getTYTUsername(ward) {
+// HÀM TỰ ĐỘNG SINH TÊN ĐĂNG NHẬP CHUẨN HÓA CHO 94 TRẠM Y TẾ / UBND XÃ/PHƯỜNG
+function normalizeWardSlug(ward) {
   let clean = (ward || "").replace(/^(Phường|Xã|Đặc khu)\s+/i, "");
-  return "tyt_" + clean.normalize("NFD")
+  return clean.normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d").replace(/Đ/g, "d")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 }
+function getTYTUsername(ward) {
+  return "tyt_" + normalizeWardSlug(ward);
+}
+function getUBNDUsername(ward) {
+  return "ubnd_" + normalizeWardSlug(ward);
+}
 window.getTYTUsername = getTYTUsername;
+window.getUBNDUsername = getUBNDUsername;
 
-// TỰ ĐỘNG KHỞI TẠO CƠ SỞ DỮ LIỆU 95 TÀI KHOẢN (1 ADMIN CDC + 94 TRẠM Y TẾ TOÀN THÀNH PHỐ)
-// Mật khẩu mặc định:
-//   - admin: admin123 (Quản trị viên toàn thành phố)
-//   - Toàn bộ 94 trạm y tế: tyt123 (Bắt buộc đổi mật khẩu mới ngay lần đăng nhập đầu tiên)
+// TỰ ĐỘNG KHỞI TẠO CƠ SỞ DỮ LIỆU TÀI KHOẢN (1 ADMIN CDC + 94 TRẠM Y TẾ + 94 UBND XÃ/PHƯỜNG)
+// Phân quyền mặc định:
+//   - admin: admin123 (Xem toàn TP + Xem chi tiết ca bệnh + Quản trị phân quyền)
+//   - 94 TYT (tyt_<tenxa>): tyt123 (Chỉ xem Ổ dịch nhỏ SXH trên địa bàn để xử lý, ẩn chi tiết ca bệnh)
+//   - 94 UBND (ubnd_<tenxa>): ubnd123 (Chỉ xem Ổ dịch nhỏ SXH trên địa bàn để chỉ đạo xử lý, ẩn chi tiết ca bệnh)
 function buildPreseededUsers() {
   const users = [
     {
@@ -105,6 +113,7 @@ function buildPreseededUsers() {
       role: "ADMIN",
       ward: "ALL",
       district: "Toàn thành phố",
+      canViewCaseDetails: true,
       mustChangePassword: false,
       createdAt: "2026-11-23T08:42:40.066Z"
     }
@@ -119,20 +128,34 @@ function buildPreseededUsers() {
       };
 
   DANANG_WARDS_LIST.forEach(ward => {
-    const username = getTYTUsername(ward);
-    const salt = hashFn("SALT_CDC_" + username).substring(0, 32);
-    const passwordHash = hashFn("tyt123:" + salt);
-
+    const tytUser = getTYTUsername(ward);
+    const tytSalt = hashFn("SALT_CDC_" + tytUser).substring(0, 32);
     users.push({
-      username: username,
-      passwordHash: passwordHash,
-      salt: salt,
+      username: tytUser,
+      passwordHash: hashFn("tyt123:" + tytSalt),
+      salt: tytSalt,
       name: "Trạm Y Tế " + ward,
       role: "TYT",
       ward: ward,
       district: ward,
-      mustChangePassword: true, // Bắt buộc đổi mật khẩu ở lần đăng nhập đầu tiên
+      canViewCaseDetails: false,
+      mustChangePassword: true,
       createdAt: "2026-11-23T08:42:40.066Z"
+    });
+
+    const ubndUser = getUBNDUsername(ward);
+    const ubndSalt = hashFn("SALT_CDC_" + ubndUser).substring(0, 32);
+    users.push({
+      username: ubndUser,
+      passwordHash: hashFn("ubnd123:" + ubndSalt),
+      salt: ubndSalt,
+      name: "UBND " + ward,
+      role: "UBND",
+      ward: ward,
+      district: ward,
+      canViewCaseDetails: false,
+      mustChangePassword: true,
+      createdAt: "2026-12-09T03:00:00.000Z"
     });
   });
 
@@ -179,7 +202,7 @@ class SecureAuthService {
         return defaultUsers;
       }
 
-      // Đảm bảo tất cả 94 trạm y tế và admin luôn có mặt trong CSDL
+      // Đảm bảo tất cả 94 TYT + 94 UBND + Admin luôn có mặt trong CSDL
       let modified = false;
       defaultUsers.forEach(defUser => {
         const idx = users.findIndex(u => u.username.toLowerCase() === defUser.username.toLowerCase());
@@ -187,9 +210,12 @@ class SecureAuthService {
           users.push(defUser);
           modified = true;
         } else {
-          // Bổ sung cờ mustChangePassword nếu tài khoản trạm y tế cũ chưa có
-          if (users[idx].mustChangePassword === undefined && users[idx].role === "TYT") {
+          if (users[idx].mustChangePassword === undefined && (users[idx].role === "TYT" || users[idx].role === "UBND")) {
             users[idx].mustChangePassword = true;
+            modified = true;
+          }
+          if (users[idx].canViewCaseDetails === undefined) {
+            users[idx].canViewCaseDetails = (users[idx].role === "ADMIN");
             modified = true;
           }
         }
@@ -347,6 +373,7 @@ class SecureAuthService {
       role: user.role,
       ward: user.ward,
       district: user.district || "",
+      canViewCaseDetails: user.role === "ADMIN" ? true : !!user.canViewCaseDetails,
       mustChangePassword: !!user.mustChangePassword
     };
 
@@ -391,6 +418,37 @@ class SecureAuthService {
     return this.currentUser && this.currentUser.role === "TYT";
   }
 
+  isUBND() {
+    return this.currentUser && this.currentUser.role === "UBND";
+  }
+
+  canViewCaseDetails() {
+    return !!(this.currentUser && (this.currentUser.role === "ADMIN" || this.currentUser.canViewCaseDetails === true));
+  }
+
+  toggleCaseDetailsPermission(username) {
+    if (!this.isAdmin()) {
+      return { success: false, message: "Chỉ Quản trị viên (Admin CDC) mới có quyền phân quyền xem chi tiết ca bệnh!" };
+    }
+    const trimmedUser = (username || "").trim().toLowerCase();
+    const users = this.getUsers();
+    const idx = users.findIndex(u => u.username.toLowerCase() === trimmedUser);
+    if (idx === -1) {
+      return { success: false, message: `Không tìm thấy tài khoản "${username}"!` };
+    }
+    if (users[idx].role === "ADMIN") {
+      return { success: false, message: "Tài khoản Admin mặc định có toàn quyền xem chi tiết ca bệnh!" };
+    }
+    users[idx].canViewCaseDetails = !users[idx].canViewCaseDetails;
+    this.saveUsers(users);
+    const stateLabel = users[idx].canViewCaseDetails ? "ĐÃ CẤP QUYỀN" : "ĐÃ THU HỒI QUYỀN";
+    return {
+      success: true,
+      enabled: users[idx].canViewCaseDetails,
+      message: `${stateLabel} xem chi tiết ca bệnh cho tài khoản "${username}"!`
+    };
+  }
+
   getCurrentUser() {
     return this.currentUser;
   }
@@ -406,8 +464,8 @@ class SecureAuthService {
     if (!newPassword || newPassword.length < 6) {
       return { success: false, message: "Mật khẩu mới phải có ít nhất 6 ký tự!" };
     }
-    if (newPassword === "tyt123" || newPassword === "admin123") {
-      return { success: false, message: "Mật khẩu mới không được trùng với mật khẩu mặc định (tyt123)!" };
+    if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123") {
+      return { success: false, message: "Mật khẩu mới không được trùng với mật khẩu mặc định!" };
     }
 
     const username = this.currentUser.username.toLowerCase();
@@ -449,7 +507,7 @@ class SecureAuthService {
     return this.currentUser.ward;
   }
 
-  async createTYTAccount({ username, password, name, ward, district }) {
+  async createTYTAccount({ username, password, name, ward, district, role, canViewCaseDetails }) {
     if (!this.isAdmin()) {
       return { success: false, message: "Chỉ Quản trị viên mới có quyền tạo tài khoản!" };
     }
@@ -474,15 +532,17 @@ class SecureAuthService {
 
     const salt = await generateSalt();
     const passwordHash = await hashPassword(password, salt);
+    const userRole = (role === "UBND" || role === "TYT") ? role : "TYT";
 
     const newUser = {
       username: trimmedUser,
       passwordHash: passwordHash,
       salt: salt,
       name: name.trim(),
-      role: "TYT",
+      role: userRole,
       ward: ward.trim(),
       district: district ? district.trim() : "",
+      canViewCaseDetails: !!canViewCaseDetails,
       mustChangePassword: true,
       createdAt: new Date().toISOString()
     };
@@ -710,29 +770,36 @@ window.renderUsersTable = function(filterQuery = "") {
   users.forEach(u => {
     const tr = document.createElement("tr");
     const isRootAdmin = u.role === "ADMIN";
-    const roleLabel = u.role === "ADMIN" 
-      ? '<span class="user-role-badge role-admin">ADMIN</span>' 
-      : '<span class="user-role-badge role-tyt">TRẠM Y TẾ</span>';
+    const roleLabel = u.role === "ADMIN"
+      ? '<span class="user-role-badge role-admin">ADMIN CDC</span>'
+      : (u.role === "UBND"
+          ? '<span class="user-role-badge role-ubnd" style="background:rgba(14,165,233,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.4);">UBND XÃ/PHƯỜNG</span>'
+          : '<span class="user-role-badge role-tyt">TRẠM Y TẾ</span>');
 
     const statusBadge = isRootAdmin
-      ? '<span style="color:#94a3b8; font-size:0.68rem;">Hệ thống</span>'
+      ? '<span style="color:#94a3b8; font-size:0.68rem;">Toàn quyền</span>'
       : (u.mustChangePassword
           ? '<span style="background:rgba(245, 158, 11, 0.15); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-clock-rotate-left"></i> Chưa đổi pass</span>'
           : '<span style="background:rgba(16, 185, 129, 0.15); color:#34d399; border:1px solid rgba(16, 185, 129, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>'
         );
+
+    const casePermBtn = isRootAdmin
+      ? '<span style="color:#34d399; font-size:0.65rem; font-weight:600;"><i class="fa-solid fa-check-double"></i> Mặc định</span>'
+      : `<button type="button" onclick="handleToggleCasePerm('${u.username}')" title="Cấp hoặc thu hồi quyền xem chi tiết ca bệnh cá nhân" style="cursor:pointer; border-radius:9999px; font-size:0.65rem; font-weight:600; padding:0.18rem 0.5rem; white-space:nowrap; border:1px solid ${u.canViewCaseDetails ? "rgba(16,185,129,0.5)" : "rgba(100,116,139,0.4)"}; background:${u.canViewCaseDetails ? "rgba(16,185,129,0.18)" : "rgba(100,116,139,0.15)"}; color:${u.canViewCaseDetails ? "#34d399" : "#94a3b8"};">${u.canViewCaseDetails ? '<i class="fa-solid fa-eye"></i> Xem ca bệnh' : '<i class="fa-solid fa-eye-slash"></i> Chỉ xem ODN'}</button>`;
 
     tr.innerHTML = `
       <td><b>${u.username}</b></td>
       <td>${u.name}</td>
       <td>${roleLabel}</td>
       <td><span style="color:var(--accent-cyan); font-weight:500;">${u.ward === "ALL" ? "Toàn thành phố" : u.ward}</span></td>
+      <td style="text-align:center;">${casePermBtn}</td>
       <td style="text-align:center;">${statusBadge}</td>
       <td style="text-align:center;">
         ${isRootAdmin 
           ? '<span style="color:var(--text-dim); font-size:0.65rem;">Cố định</span>' 
           : `
             <div style="display:inline-flex; gap:0.35rem; align-items:center; justify-content:center;">
-              <button type="button" class="btn-action-reset" onclick="openResetPasswordModal('${u.username}')" title="Đặt lại mật khẩu cho trạm">
+              <button type="button" class="btn-action-reset" onclick="openResetPasswordModal('${u.username}')" title="Đặt lại mật khẩu cho đơn vị">
                 <i class="fa-solid fa-key"></i> Đổi pass
               </button>
               <button type="button" class="btn-action-del" onclick="handleDeleteUser('${u.username}')" title="Xóa tài khoản">
@@ -764,9 +831,13 @@ window.handleCreateUserSubmit = async function() {
   const password = document.getElementById("new-password").value;
   const name = document.getElementById("new-fullname").value;
   const ward = document.getElementById("new-ward").value;
+  const roleEl = document.getElementById("new-role");
+  const permEl = document.getElementById("new-perm-cases");
+  const role = roleEl ? roleEl.value : "TYT";
+  const canViewCaseDetails = permEl ? permEl.checked : false;
   const msgBox = document.getElementById("user-mgmt-msg");
 
-  const res = await window.authService.createTYTAccount({ username, password, name, ward });
+  const res = await window.authService.createTYTAccount({ username, password, name, ward, role, canViewCaseDetails });
 
   if (msgBox) {
     msgBox.innerText = res.message;
@@ -778,8 +849,23 @@ window.handleCreateUserSubmit = async function() {
 
   if (res.success) {
     document.getElementById("form-create-user").reset();
-    renderUsersTable();
+    const filterVal = document.getElementById("user-search-filter")?.value || "";
+    renderUsersTable(filterVal);
   }
+};
+
+window.handleToggleCasePerm = function(username) {
+  const res = window.authService.toggleCaseDetailsPermission(username);
+  const msgBox = document.getElementById("user-mgmt-msg");
+  if (msgBox) {
+    msgBox.innerText = res.message;
+    msgBox.style.display = "block";
+    msgBox.style.background = res.success ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.2)";
+    msgBox.style.color = res.success ? "#6ee7b7" : "#fca5a5";
+    msgBox.style.border = res.success ? "1px solid #10b981" : "1px solid #ef4444";
+  }
+  const filterVal = document.getElementById("user-search-filter")?.value || "";
+  renderUsersTable(filterVal);
 };
 
 window.handleDeleteUser = function(username) {
@@ -1014,16 +1100,18 @@ window.updateAuthUI = function() {
         scopeBanner.className = "scope-alert-card scope-admin";
         if (scopeIcon) scopeIcon.className = "fa-solid fa-shield-halved";
         if (scopeTitle) scopeTitle.innerText = "CHẾ ĐỘ QUẢN TRỊ VIÊN CDC (TOÀN THÀNH PHỐ)";
-        if (scopeDesc) scopeDesc.innerText = "Toàn quyền truy cập cả thành phố: Xem chi tiết toàn bộ ca bệnh, quản lý trạm y tế, dập dịch.";
+        if (scopeDesc) scopeDesc.innerText = "Toàn quyền truy cập cả thành phố: Xem Ổ dịch nhỏ SXH (ODN), Chi tiết ca bệnh cá nhân, quản lý tài khoản & dập dịch.";
       }
     } else {
+      const isUbnd = user.role === "UBND";
+      const hasCasePerm = !!user.canViewCaseDetails;
       if (roleBadge) {
-        roleBadge.innerText = `TRẠM Y TẾ: ${user.ward}`;
-        roleBadge.className = "user-role-badge role-tyt";
+        roleBadge.innerText = `${isUbnd ? "UBND" : "TRẠM Y TẾ"}: ${user.ward}`;
+        roleBadge.className = isUbnd ? "user-role-badge role-ubnd" : "user-role-badge role-tyt";
       }
       if (avatarBadge) {
         avatarBadge.className = "user-avatar avatar-tyt";
-        avatarBadge.innerHTML = `<i class="fa-solid fa-house-medical"></i>`;
+        avatarBadge.innerHTML = isUbnd ? `<i class="fa-solid fa-landmark"></i>` : `<i class="fa-solid fa-house-medical"></i>`;
       }
       if (btnManage) btnManage.style.display = "none";
       if (btnSim) btnSim.style.display = "none";
@@ -1031,9 +1119,13 @@ window.updateAuthUI = function() {
 
       if (scopeBanner) {
         scopeBanner.className = "scope-alert-card scope-tyt";
-        if (scopeIcon) scopeIcon.className = "fa-solid fa-house-medical-flag";
+        if (scopeIcon) scopeIcon.className = hasCasePerm ? "fa-solid fa-eye" : "fa-solid fa-house-medical-flag";
         if (scopeTitle) scopeTitle.innerText = `ĐỊA BÀN QUẢN LÝ: ${user.ward.toUpperCase()}`;
-        if (scopeDesc) scopeDesc.innerText = `Hệ thống tự động giới hạn chỉ hiển thị các ca bệnh thuộc địa bàn ${user.ward} để điều tra dịch tễ.`;
+        if (scopeDesc) {
+          scopeDesc.innerText = hasCasePerm
+            ? `Đơn vị được phân quyền xem Ổ dịch nhỏ SXH & Chi tiết ca bệnh trên địa bàn ${user.ward}.`
+            : `Chế độ Giám sát Ổ Dịch Nhỏ SXH (ODN): Chỉ hiển thị các ổ dịch nhỏ SXH theo Tổ dân phố thuộc ${user.ward} để xử lý (ẩn chi tiết ca bệnh).`;
+        }
       }
     }
   } else {

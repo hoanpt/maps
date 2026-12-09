@@ -3,6 +3,7 @@
 .dockerignore
 *.xlsx
 *.xls
+*.docx
 Danh_sach_ca_benh.xlsx
 process_data.py
 CHAY_HE_THONG.bat

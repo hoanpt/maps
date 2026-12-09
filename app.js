@@ -9,13 +9,21 @@
 const state = {
   rawCases: [],
   filteredCases: [],
+  odnList: [],
+  filteredOdnList: [],
   facilities: [],
   districtsGeo: null,
+  sidebarMapMode: "odn", // "odn" (mặc định cho TYT, UBND, Admin) | "cases" (chỉ Admin / phân quyền)
   activeDisease: "ALL",
   activeDiagType: "ALL",
   activeWard: "ALL",
   activeStatus: "ALL",
   activeMonth: "ALL",
+  odnFilterWeek: "ALL",
+  odnFilterWard: "ALL",
+  odnFilterStatus: "ALL",
+  odnFilterCoord: "ALL",
+  odnAllWeeks: [],
   isSimulating: false,
   simCases: [],
   isPlayingTime: false,
@@ -32,7 +40,10 @@ const state = {
     districts: null
   },
   guestDistrictFilter: "all",
-  guestRegionStats: []
+  guestRegionStats: [],
+  priorityWeek: 49,
+  prioritySort: "cum",
+  campaignLiveMap: null
 };
 window.state = state;
 
@@ -41,8 +52,9 @@ let map;
 let baseLayers = {};
 let layerGroups = {
   districts: null,      // Layer 1: Ranh giới hành chính
-  caseMarkers: null,    // Layer 2: Điểm ca bệnh (Cluster)
-  bufferZone: null,     // Layer 3: Vùng đệm 200m SXH & Ổ dịch
+  odnMarkers: null,     // Layer ODN: Ổ dịch nhỏ SXH (Sheet ODN SXH)
+  caseMarkers: null,    // Layer 2: Điểm ca bệnh chi tiết (Admin / phân quyền)
+  bufferZone: null,     // Layer 3: Vùng đệm 200m ODN / ca SXH
   heatmap: null,        // Layer 4: Bản đồ nhiệt Leaflet.heat
   choropleth: null,     // Layer 5: Phân vùng nguy cơ
   facilities: null,     // Layer 7: Cơ sở y tế & Nguồn lực
@@ -442,16 +454,31 @@ async function loadData() {
   });
   state.allMonths = Array.from(monthSet).sort();
 
-  // Populate danh sách xã/phường vào dropdown
+  // Populate danh sách xã/phường vào dropdown (cho chế độ Admin xem ca bệnh)
   populateWardDropdown();
-  
+
+  // Nạp dữ liệu Ổ dịch nhỏ SXH (Sheet ODN SXH)
+  if (window.ODN_SXH_DATA && Array.isArray(window.ODN_SXH_DATA.records)) {
+    state.odnList = window.ODN_SXH_DATA.records.slice();
+  } else {
+    state.odnList = [];
+  }
+  refreshOdnWeeksList();
+  populateOdnFilters();
+
   // Populate time slider range
   initTimeSliderRange();
+
+  // Khởi tạo khung tuần Địa bàn trọng điểm & Mục VI
+  if (window.CDC_2026_MACRO_DATA && window.CDC_2026_MACRO_DATA.currentReportWeek) {
+    state.priorityWeek = window.CDC_2026_MACRO_DATA.currentReportWeek;
+  }
+  initPriorityWeekSelector();
 
   // Khởi tạo trạng thái nguồn dữ liệu trong modal
   updateUploadStatusBanner();
 
-  console.log(`Đã nạp thành công ${state.rawCases.length} ca bệnh và ${state.facilities.length} cơ sở y tế.`);
+  console.log(`Đã nạp thành công ${state.odnList.length} ODN SXH, ${state.rawCases.length} ca bệnh và ${state.facilities.length} cơ sở y tế.`);
 
   // 4. Kiểm tra tự động đồng bộ Google Sheets nếu Quản trị viên đã kích hoạt
   const autoSync = localStorage.getItem("CDC_GSHEET_AUTOSYNC") === "true";
@@ -529,7 +556,27 @@ function initMap() {
   layerGroups.choropleth = L.layerGroup();                 // Layer 5
   layerGroups.bufferZone = L.layerGroup().addTo(map);      // Layer 3 (Vùng đệm 200m)
   
-  // Layer 2: MarkerCluster cho điểm ca bệnh
+  // Layer ODN: MarkerCluster cho Ổ dịch nhỏ SXH (Mặc định hiển thị cho TYT, UBND & Admin)
+  layerGroups.odnMarkers = L.markerClusterGroup({
+    chunkedLoading: true,
+    spiderfyOnMaxZoom: true,
+    showCoverageOnHover: false,
+    zoomToBoundsOnClick: true,
+    maxClusterRadius: 38,
+    iconCreateFunction: function(cluster) {
+      const count = cluster.getChildCount();
+      let bg = "#f97316";
+      if (count >= 15) bg = "#ef4444";
+      else if (count >= 5) bg = "#ea580c";
+      return new L.DivIcon({
+        html: `<div style="background:${bg}; color:#fff; border:2px solid #fff; border-radius:9999px; width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; box-shadow:0 2px 10px ${bg}99;">${count}</div>`,
+        className: 'odn-cluster-icon',
+        iconSize: new L.Point(34, 34)
+      });
+    }
+  }).addTo(map);
+
+  // Layer 2: MarkerCluster cho điểm ca bệnh chi tiết (chỉ kích hoạt cho Admin / tài khoản được phân quyền)
   layerGroups.caseMarkers = L.markerClusterGroup({
     chunkedLoading: true,
     spiderfyOnMaxZoom: true,
@@ -548,7 +595,7 @@ function initMap() {
         iconSize: new L.Point(40, 40)
       });
     }
-  }).addTo(map);
+  });
 
   layerGroups.heatmap = L.layerGroup().addTo(map);         // Layer 4
   layerGroups.facilities = L.layerGroup().addTo(map);      // Layer 7
@@ -670,16 +717,184 @@ function renderFacilitiesLayer() {
 // ============================================================================
 // LAYER 2, 3, 4: ĐIỂM CA BỆNH, VÙNG ĐỆM 200M SXH & HEATMAP
 // ============================================================================
+function renderOdnLayersOnMap() {
+  const odnList = state.filteredOdnList || [];
+  const heatPoints = [];
+  const chkOdn = document.getElementById("chk-layer-odn");
+  const chkBuf = document.getElementById("chk-layer-buffer");
+  const chkHeat = document.getElementById("chk-layer-heat");
+
+  if (layerGroups.odnMarkers) {
+    if (!chkOdn || chkOdn.checked) {
+      if (map && !map.hasLayer(layerGroups.odnMarkers)) map.addLayer(layerGroups.odnMarkers);
+    } else if (map && map.hasLayer(layerGroups.odnMarkers)) {
+      map.removeLayer(layerGroups.odnMarkers);
+    }
+  }
+  if (layerGroups.caseMarkers && map && map.hasLayer(layerGroups.caseMarkers)) {
+    map.removeLayer(layerGroups.caseMarkers);
+  }
+
+  const maxBuffers = Math.min(odnList.length, 600);
+
+  odnList.forEach((odn, idx) => {
+    if (typeof odn.lat !== "number" || typeof odn.lng !== "number" || isNaN(odn.lat) || isNaN(odn.lng)) return;
+
+    const status = odn.status || "PENDING";
+    let color = "#ef4444";
+    let statusText = "Chưa ghi nhận xử lý";
+    let statusBg = "rgba(239,68,68,0.18)";
+    if (status === "DONE_2") {
+      color = "#10b981";
+      statusText = "Đã xử lý đủ 2 lần";
+      statusBg = "rgba(16,185,129,0.18)";
+    } else if (status === "DONE_1") {
+      color = "#f97316";
+      statusText = "Đã xử lý lần 1";
+      statusBg = "rgba(249,115,22,0.18)";
+    }
+
+    const casesNum = odn.cases || 2;
+    heatPoints.push([odn.lat, odn.lng, Math.min(1.0, 0.35 + casesNum * 0.14)]);
+
+    const isExact = odn.coordType === "exact";
+    const ringStyle = isExact ? "border: 2.5px solid #38bdf8; box-shadow: 0 0 10px rgba(56,189,248,0.8);" : "border: 2px solid #ffffff; box-shadow: 0 2px 6px rgba(0,0,0,0.45);";
+
+    const markerIcon = L.divIcon({
+      className: "odn-marker-badge",
+      html: `<div style="background:${color}; color:#fff; width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; ${ringStyle} position:relative;">${casesNum}${isExact ? '<span style="position:absolute; top:-5px; right:-5px; font-size:10px; line-height:1;">🎯</span>' : ''}</div>`,
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    const marker = L.marker([odn.lat, odn.lng], { icon: markerIcon });
+
+    const xl1Text = (odn.xl1_lq || odn.xl1_hcDate)
+      ? `${odn.xl1_lq ? 'LQ: ' + odn.xl1_lq : ''}${odn.xl1_hcDate ? ' • HC: ' + (odn.xl1_hcTime ? odn.xl1_hcTime + ' ' : '') + odn.xl1_hcDate : ''}`
+      : '<span style="color:#fca5a5;">Chưa ghi nhận</span>';
+    const xl2Text = (odn.xl2_lq || odn.xl2_hcDate)
+      ? `${odn.xl2_lq ? 'LQ: ' + odn.xl2_lq : ''}${odn.xl2_hcDate ? ' • HC: ' + (odn.xl2_hcTime ? odn.xl2_hcTime + ' ' : '') + odn.xl2_hcDate : ''}`
+      : '<span style="color:#94a3b8;">Chưa cập nhật</span>';
+
+    const gmapHref = odn.gmapUrl || `https://www.google.com/maps/search/?api=1&query=${odn.lat},${odn.lng}`;
+
+    const popupContent = `
+      <div class="case-popup odn-popup">
+        <div class="case-popup-header">
+          <span class="case-popup-title">Ổ dịch SXH #${odn.id} (${odn.week || '2026'})</span>
+          <span class="badge-disease" style="background:${statusBg}; color:${color}; border:1px solid ${color}88;">
+            ${statusText}
+          </span>
+        </div>
+        <div class="case-popup-body">
+          <div class="case-popup-row">
+            <span class="case-popup-label">Địa bàn:</span>
+            <span class="case-popup-val" style="font-weight:700; color:#38bdf8;">${odn.ward}</span>
+          </div>
+          <div class="case-popup-row">
+            <span class="case-popup-label">Tổ dân phố / KV:</span>
+            <span class="case-popup-val" style="font-weight:600; text-align:right; max-width:170px;">${odn.tdp}</span>
+          </div>
+          <div class="case-popup-row">
+            <span class="case-popup-label">Số ca trong ổ:</span>
+            <span class="case-popup-val" style="color:#fb923c; font-weight:700;">${casesNum} ca SXH</span>
+          </div>
+          <div class="case-popup-row">
+            <span class="case-popup-label">Ngày phát hiện:</span>
+            <span class="case-popup-val">${odn.detectDate || "---"}</span>
+          </div>
+          <div class="case-popup-row">
+            <span class="case-popup-label">Xử lý Lần 1:</span>
+            <span class="case-popup-val" style="text-align:right; max-width:175px; font-size:0.69rem;">${xl1Text}</span>
+          </div>
+          <div class="case-popup-row">
+            <span class="case-popup-label">Xử lý Lần 2:</span>
+            <span class="case-popup-val" style="text-align:right; max-width:175px; font-size:0.69rem;">${xl2Text}</span>
+          </div>
+          <div class="case-popup-row">
+            <span class="case-popup-label">Định vị:</span>
+            <span class="case-popup-val" style="font-size:0.69rem;">${isExact ? '🎯 Ghim Google Maps chính xác' : '📍 Vị trí theo Tổ dân phố'}</span>
+          </div>
+          ${odn.note ? `<div style="margin-top:0.25rem; font-size:0.69rem; color:#94a3b8; font-style:italic;">Ghi chú: ${odn.note}</div>` : ''}
+          <a class="odn-popup-link-btn" href="${gmapHref}" target="_blank" rel="noopener noreferrer">
+            <i class="fa-solid fa-diamond-turn-right"></i> Mở Google Maps chỉ đường thực địa
+          </a>
+        </div>
+      </div>
+    `;
+
+    marker.bindPopup(popupContent);
+    if (layerGroups.odnMarkers) layerGroups.odnMarkers.addLayer(marker);
+
+    // Vùng khoanh xử lý 200m quanh ổ dịch nhỏ SXH
+    if (idx < maxBuffers && layerGroups.bufferZone) {
+      const circle = L.circle([odn.lat, odn.lng], {
+        radius: 200,
+        color: color,
+        dashArray: status === "PENDING" ? "6, 4" : "3, 4",
+        weight: status === "PENDING" ? 2.0 : 1.3,
+        fillColor: color,
+        fillOpacity: status === "DONE_2" ? 0.08 : 0.18
+      });
+      circle.bindTooltip(`<b>${odn.ward} - ${odn.tdp}</b><br>${odn.week || ''} • ${casesNum} ca • ${statusText}<br>Bán kính xử lý ổ dịch 200m`, { sticky: true });
+      layerGroups.bufferZone.addLayer(circle);
+    }
+  });
+
+  if (layerGroups.bufferZone && map) {
+    if (!chkBuf || chkBuf.checked) {
+      if (!map.hasLayer(layerGroups.bufferZone)) map.addLayer(layerGroups.bufferZone);
+    } else if (map.hasLayer(layerGroups.bufferZone)) {
+      map.removeLayer(layerGroups.bufferZone);
+    }
+  }
+
+  if (heatPoints.length > 0 && typeof L.heatLayer === "function" && (!chkHeat || chkHeat.checked)) {
+    try {
+      const mapContainer = map ? map.getContainer() : null;
+      if (mapContainer && mapContainer.offsetWidth > 0 && mapContainer.offsetHeight > 0) {
+        const heat = L.heatLayer(heatPoints, {
+          radius: 24,
+          blur: 18,
+          maxZoom: 15,
+          gradient: { 0.2: '#06b6d4', 0.4: '#10b981', 0.65: '#facc15', 0.85: '#f97316', 1.0: '#ef4444' }
+        });
+        layerGroups.heatmap.addLayer(heat);
+      }
+    } catch (err) {
+      console.warn("Lỗi nạp ODN Heatmap layer:", err);
+    }
+  }
+}
+
 function updateEpidemiologyLayers() {
-  // 1. Xóa các lớp hiện tại
+  // 1. Xóa sạch các lớp hiện tại
+  if (layerGroups.odnMarkers) layerGroups.odnMarkers.clearLayers();
   if (layerGroups.caseMarkers) layerGroups.caseMarkers.clearLayers();
   if (layerGroups.bufferZone) layerGroups.bufferZone.clearLayers();
   if (layerGroups.heatmap) layerGroups.heatmap.clearLayers();
 
-  // BẢO MẬT TUYỆT ĐỐI: CHỈ KHI ĐÃ ĐĂNG NHẬP MỚI VẼ CÁC ĐIỂM CA BỆNH TRÊN BẢN ĐỒ
+  // BẢO MẬT TUYỆT ĐỐI: CHỈ KHI ĐÃ ĐĂNG NHẬP MỚI VẼ TRÊN BẢN ĐỒ
   const isAuth = window.authService && window.authService.isAuthenticated();
   if (!isAuth) {
-    return; // Chế độ khách: Tuyệt đối không vẽ điểm, không vẽ buffer, không vẽ heatmap
+    return;
+  }
+
+  const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
+  const mode = canViewCases ? (state.sidebarMapMode || "odn") : "odn";
+
+  // Mặc định (TYT, UBND, hoặc Admin ở chế độ ODN): Chỉ vẽ Ổ dịch nhỏ SXH (ODN SXH)
+  if (mode !== "cases") {
+    renderOdnLayersOnMap();
+    return;
+  }
+
+  // CHẾ ĐỘ XEM CHI TIẾT CA BỆNH (CHỈ DÀNH CHO ADMIN / TÀI KHOẢN ĐƯỢC PHÂN QUYỀN)
+  if (layerGroups.caseMarkers && map) {
+    const chkCases = document.getElementById("chk-layer-cases");
+    if (!chkCases || chkCases.checked) {
+      if (!map.hasLayer(layerGroups.caseMarkers)) map.addLayer(layerGroups.caseMarkers);
+    }
   }
 
   const cases = state.filteredCases;
@@ -1218,10 +1433,18 @@ function initCharts() {
 }
 
 function updateCharts() {
+  if (isOdnSliderActive()) {
+    updateOdnSidebarCharts(state.filteredOdnList);
+    return;
+  }
   const cases = state.filteredCases;
 
   // 1. Cơ cấu bệnh
   if (state.charts.disease) {
+    state.charts.disease.data.labels = ["SXH", "TCM", "Cúm", "Lao", "Sởi", "Khác"];
+    state.charts.disease.data.datasets[0].backgroundColor = [
+      DISEASE_COLORS.SXH, DISEASE_COLORS.TCM, DISEASE_COLORS.CUM, DISEASE_COLORS.LAO, DISEASE_COLORS.SOI, DISEASE_COLORS.KHAC
+    ];
     const counts = { SXH: 0, TCM: 0, CUM: 0, LAO: 0, SOI: 0, KHAC: 0 };
     cases.forEach(c => {
       if (counts[c.grp] !== undefined) counts[c.grp]++;
@@ -1260,12 +1483,11 @@ function updateCharts() {
 // ============================================================================
 if (typeof window.CDC_2026_MACRO_DATA === "undefined" || !window.CDC_2026_MACRO_DATA) {
   try {
-    window.CDC_2026_MACRO_DATA = {"sheetId":"1lCHJzAgXeHj13K8avXetNlLKCmyCo_OHLNcPPh_bFRg","kpis":{"updatedWeek":"Tuần 48 (Giai đoạn 2025 - 2026)","updatedDate":"2026-11-28","totalCases2026":19739,"totalThisWeek":2115,"totalPopulation":2866101,"totalDeaths":0,"incidenceRatePer100k":688.7,"sxh":{"total2026":15020,"thisWeek":2078,"prevWeek":2219,"weekChange":"Giảm 6%","samePeriod2025":3579,"ratio2025":"Tăng 4,2 lần","odnTotal":859,"odnThisWeek":54,"odnPrevWeek":94,"odnWeekChange":"Giảm 43%","odn2025":169,"odnRatio2025":"Tăng 5,1 lần"},"tcm":{"total2026":4719,"thisWeek":37,"prevWeek":44,"weekChange":"Giảm 16%","samePeriod2025":1948,"ratio2025":"Tăng 2,4 lần","odnTotal":78,"odnThisWeek":1,"odnPrevWeek":3,"odnWeekChange":"Giảm 67%","odn2025":8,"odnRatio2025":"Tăng 9,8 lần"},"odnSummary":{"total":937,"thisWeek":55}},"weeklyTrends":[{"week":"T1","label":"Tuần 1","sxh_2026":72,"sxh_2025":91,"tcm_2026":25,"tcm_2025":20,"total_2026":97},{"week":"T2","label":"Tuần 2","sxh_2026":94,"sxh_2025":191,"tcm_2026":38,"tcm_2025":50,"total_2026":132},{"week":"T3","label":"Tuần 3","sxh_2026":108,"sxh_2025":261,"tcm_2026":18,"tcm_2025":77,"total_2026":126},{"week":"T4","label":"Tuần 4","sxh_2026":80,"sxh_2025":293,"tcm_2026":28,"tcm_2025":90,"total_2026":108},{"week":"T5","label":"Tuần 5","sxh_2026":79,"sxh_2025":312,"tcm_2026":34,"tcm_2025":100,"total_2026":113},{"week":"T6","label":"Tuần 6","sxh_2026":86,"sxh_2025":337,"tcm_2026":25,"tcm_2025":115,"total_2026":111},{"week":"T7","label":"Tuần 7","sxh_2026":49,"sxh_2025":379,"tcm_2026":22,"tcm_2025":157,"total_2026":71},{"week":"T8","label":"Tuần 8","sxh_2026":14,"sxh_2025":403,"tcm_2026":3,"tcm_2025":176,"total_2026":17},{"week":"T9","label":"Tuần 9","sxh_2026":46,"sxh_2025":436,"tcm_2026":41,"tcm_2025":197,"total_2026":87},{"week":"T10","label":"Tuần 10","sxh_2026":37,"sxh_2025":448,"tcm_2026":45,"tcm_2025":214,"total_2026":82},{"week":"T11","label":"Tuần 11","sxh_2026":33,"sxh_2025":470,"tcm_2026":53,"tcm_2025":237,"total_2026":86},{"week":"T12","label":"Tuần 12","sxh_2026":46,"sxh_2025":493,"tcm_2026":65,"tcm_2025":270,"total_2026":111},{"week":"T13","label":"Tuần 13","sxh_2026":46,"sxh_2025":518,"tcm_2026":86,"tcm_2025":312,"total_2026":132},{"week":"T14","label":"Tuần 14","sxh_2026":36,"sxh_2025":540,"tcm_2026":105,"tcm_2025":362,"total_2026":141},{"week":"T15","label":"Tuần 15","sxh_2026":36,"sxh_2025":554,"tcm_2026":215,"tcm_2025":415,"total_2026":251},{"week":"T16","label":"Tuần 16","sxh_2026":33,"sxh_2025":579,"tcm_2026":220,"tcm_2025":495,"total_2026":253},{"week":"T17","label":"Tuần 17","sxh_2026":43,"sxh_2025":597,"tcm_2026":230,"tcm_2025":552,"total_2026":273},{"week":"T18","label":"Tuần 18","sxh_2026":28,"sxh_2025":607,"tcm_2026":179,"tcm_2025":584,"total_2026":207},{"week":"T19","label":"Tuần 19","sxh_2026":34,"sxh_2025":627,"tcm_2026":196,"tcm_2025":641,"total_2026":230},{"week":"T20","label":"Tuần 20","sxh_2026":35,"sxh_2025":664,"tcm_2026":195,"tcm_2025":713,"total_2026":230},{"week":"T21","label":"Tuần 21","sxh_2026":43,"sxh_2025":692,"tcm_2026":207,"tcm_2025":776,"total_2026":250},{"week":"T22","label":"Tuần 22","sxh_2026":41,"sxh_2025":706,"tcm_2026":233,"tcm_2025":838,"total_2026":274},{"week":"T23","label":"Tuần 23","sxh_2026":37,"sxh_2025":724,"tcm_2026":157,"tcm_2025":903,"total_2026":194},{"week":"T24","label":"Tuần 24","sxh_2026":58,"sxh_2025":748,"tcm_2026":133,"tcm_2025":953,"total_2026":191},{"week":"T25","label":"Tuần 25","sxh_2026":74,"sxh_2025":776,"tcm_2026":145,"tcm_2025":1004,"total_2026":219},{"week":"T26","label":"Tuần 26","sxh_2026":48,"sxh_2025":796,"tcm_2026":121,"tcm_2025":1044,"total_2026":169},{"week":"T27","label":"Tuần 27","sxh_2026":81,"sxh_2025":820,"tcm_2026":141,"tcm_2025":1065,"total_2026":222},{"week":"T28","label":"Tuần 28","sxh_2026":61,"sxh_2025":853,"tcm_2026":140,"tcm_2025":1107,"total_2026":201},{"week":"T29","label":"Tuần 29","sxh_2026":108,"sxh_2025":889,"tcm_2026":137,"tcm_2025":1156,"total_2026":245},{"week":"T30","label":"Tuần 30","sxh_2026":96,"sxh_2025":930,"tcm_2026":133,"tcm_2025":1180,"total_2026":229},{"week":"T31","label":"Tuần 31","sxh_2026":158,"sxh_2025":997,"tcm_2026":132,"tcm_2025":1212,"total_2026":290},{"week":"T32","label":"Tuần 32","sxh_2026":152,"sxh_2025":1051,"tcm_2026":108,"tcm_2025":1255,"total_2026":260},{"week":"T33","label":"Tuần 33","sxh_2026":159,"sxh_2025":1125,"tcm_2026":121,"tcm_2025":1302,"total_2026":280},{"week":"T34","label":"Tuần 34","sxh_2026":170,"sxh_2025":1209,"tcm_2026":138,"tcm_2025":1356,"total_2026":308},{"week":"T35","label":"Tuần 35","sxh_2026":249,"sxh_2025":1305,"tcm_2026":78,"tcm_2025":1399,"total_2026":327},{"week":"T36","label":"Tuần 36","sxh_2026":249,"sxh_2025":1397,"tcm_2026":41,"tcm_2025":1446,"total_2026":290},{"week":"T37","label":"Tuần 37","sxh_2026":394,"sxh_2025":1508,"tcm_2026":53,"tcm_2025":1521,"total_2026":447},{"week":"T38","label":"Tuần 38","sxh_2026":397,"sxh_2025":1619,"tcm_2026":73,"tcm_2025":1583,"total_2026":470},{"week":"T39","label":"Tuần 39","sxh_2026":351,"sxh_2025":1739,"tcm_2026":68,"tcm_2025":1652,"total_2026":419},{"week":"T40","label":"Tuần 40","sxh_2026":462,"sxh_2025":1906,"tcm_2026":65,"tcm_2025":1704,"total_2026":527},{"week":"T41","label":"Tuần 41","sxh_2026":494,"sxh_2025":2138,"tcm_2026":65,"tcm_2025":1750,"total_2026":559},{"week":"T42","label":"Tuần 42","sxh_2026":706,"sxh_2025":2356,"tcm_2026":69,"tcm_2025":1810,"total_2026":775},{"week":"T43","label":"Tuần 43","sxh_2026":765,"sxh_2025":2565,"tcm_2026":69,"tcm_2025":1836,"total_2026":834},{"week":"T44","label":"Tuần 44","sxh_2026":1016,"sxh_2025":2712,"tcm_2026":73,"tcm_2025":1858,"total_2026":1089},{"week":"T45","label":"Tuần 45","sxh_2026":1394,"sxh_2025":2914,"tcm_2026":63,"tcm_2025":1874,"total_2026":1457},{"week":"T46","label":"Tuần 46","sxh_2026":1925,"sxh_2025":3145,"tcm_2026":52,"tcm_2025":1893,"total_2026":1977},{"week":"T47","label":"Tuần 47","sxh_2026":2219,"sxh_2025":3384,"tcm_2026":44,"tcm_2025":1923,"total_2026":2263},{"week":"T48","label":"Tuần 48","sxh_2026":2078,"sxh_2025":3579,"tcm_2026":37,"tcm_2025":1948,"total_2026":2115}],"monthlyTrends2026":[{"month":"Tháng 01","sxh_2026":354,"tcm_2026":109,"sxh_2025":293,"total_2026":463},{"month":"Tháng 02","sxh_2026":228,"tcm_2026":84,"sxh_2025":110,"total_2026":312},{"month":"Tháng 03","sxh_2026":208,"tcm_2026":290,"sxh_2025":115,"total_2026":498},{"month":"Tháng 04","sxh_2026":148,"tcm_2026":770,"sxh_2025":79,"total_2026":918},{"month":"Tháng 05","sxh_2026":140,"tcm_2026":777,"sxh_2025":95,"total_2026":917},{"month":"Tháng 06","sxh_2026":258,"tcm_2026":789,"sxh_2025":104,"total_2026":1047},{"month":"Tháng 07","sxh_2026":346,"tcm_2026":551,"sxh_2025":134,"total_2026":897},{"month":"Tháng 08","sxh_2026":888,"tcm_2026":577,"sxh_2025":375,"total_2026":1465},{"month":"Tháng 09","sxh_2026":1391,"tcm_2026":235,"sxh_2025":434,"total_2026":1626},{"month":"Tháng 10","sxh_2026":3443,"tcm_2026":341,"sxh_2025":973,"total_2026":3784},{"month":"Tháng 11","sxh_2026":7616,"tcm_2026":196,"sxh_2025":867,"total_2026":7812},{"month":"Tháng 12","sxh_2026":0,"tcm_2026":0,"sxh_2025":0,"total_2026":0}],"hotspots":{"sxhTopCases":[{"ward":"Phường Ngũ Hành Sơn","cases":204,"rate":1406.2,"district":"Ngũ Hành Sơn"},{"ward":"Phường Điện Bàn Đông","cases":126,"rate":918.2,"district":"Điện Bàn"},{"ward":"Xã Thăng Bình","cases":106,"rate":1213,"district":"Thăng Bình"},{"ward":"Phường An Khê","cases":103,"rate":947.5,"district":"Thanh Khê"},{"ward":"Phường Sơn Trà","cases":93,"rate":944,"district":"Sơn Trà"},{"ward":"Phường Hòa Cường","cases":92,"rate":528.9,"district":"Hải Châu"},{"ward":"Phường Thanh Khê","cases":80,"rate":385.4,"district":"Thanh Khê"},{"ward":"Phường An Hải","cases":73,"rate":601.5,"district":"Sơn Trà"},{"ward":"Phường Hải Châu","cases":60,"rate":315.4,"district":"Hải Châu"},{"ward":"Xã Duy Xuyên","cases":58,"rate":1187,"district":"Duy Xuyên"}],"sxhTopRates":[{"ward":"Xã Khâm Đức","rate":1951.8,"cases":183,"district":"Phước Sơn"},{"ward":"Phường Điện Bàn Bắc","rate":1803,"cases":612,"district":"Điện Bàn"},{"ward":"Phường Ngũ Hành Sơn","rate":1406.2,"cases":1567,"district":"Ngũ Hành Sơn"},{"ward":"Xã Thăng Bình","rate":1213,"cases":648,"district":"Thăng Bình"},{"ward":"Xã Duy Xuyên","rate":1187,"cases":598,"district":"Duy Xuyên"},{"ward":"Phường An Khê","rate":947.5,"cases":920,"district":"Thanh Khê"},{"ward":"Phường Sơn Trà","rate":944,"cases":781,"district":"Sơn Trà"},{"ward":"Phường Điện Bàn Đông","rate":918.2,"cases":681,"district":"Điện Bàn"},{"ward":"Phường An Hải","rate":601.5,"cases":589,"district":"Sơn Trà"},{"ward":"Phường Hòa Cường","rate":528.9,"cases":480,"district":"Hải Châu"}],"tcmTopCases":[{"ward":"Phường Sơn Trà","cases":4,"rate":199.4,"district":"Sơn Trà"},{"ward":"Phường Thanh Khê","cases":3,"rate":140.3,"district":"Thanh Khê"},{"ward":"Phường Ngũ Hành Sơn","cases":3,"rate":252.2,"district":"Ngũ Hành Sơn"},{"ward":"Phường Liên Chiểu","cases":3,"rate":198.5,"district":"Liên Chiểu"},{"ward":"Xã Thu Bồn","cases":3,"rate":165.2,"district":"Duy Xuyên"}]},"wards":[{"district":"Hải Châu","ward":"Phường Hải Châu","pop":108108,"sxh_w48":60,"sxh_cum":341,"sxh_rate":315.43,"tcm_w48":1,"tcm_cum":133,"tcm_rate":123.03,"total_cum":474},{"district":"Hải Châu","ward":"Phường Hòa Cường","pop":90751,"sxh_w48":92,"sxh_cum":480,"sxh_rate":528.92,"tcm_w48":1,"tcm_cum":166,"tcm_rate":182.92,"total_cum":646},{"district":"Thanh Khê","ward":"Phường Thanh Khê","pop":182432,"sxh_w48":80,"sxh_cum":703,"sxh_rate":385.35,"tcm_w48":3,"tcm_cum":256,"tcm_rate":140.33,"total_cum":959},{"district":"Thanh Khê","ward":"Phường An Khê","pop":97096,"sxh_w48":103,"sxh_cum":920,"sxh_rate":947.52,"tcm_w48":0,"tcm_cum":187,"tcm_rate":192.59,"total_cum":1107},{"district":"Sơn Trà","ward":"Phường An Hải","pop":97928,"sxh_w48":73,"sxh_cum":589,"sxh_rate":601.46,"tcm_w48":0,"tcm_cum":124,"tcm_rate":126.62,"total_cum":713},{"district":"Sơn Trà","ward":"Phường Sơn Trà","pop":82733,"sxh_w48":93,"sxh_cum":781,"sxh_rate":944,"tcm_w48":4,"tcm_cum":165,"tcm_rate":199.44,"total_cum":946},{"district":"Ngũ Hành Sơn","ward":"Phường Ngũ Hành Sơn","pop":111434,"sxh_w48":204,"sxh_cum":1567,"sxh_rate":1406.21,"tcm_w48":3,"tcm_cum":281,"tcm_rate":252.17,"total_cum":1848},{"district":"Liên Chiểu","ward":"Phường Hải Vân","pop":54597,"sxh_w48":43,"sxh_cum":439,"sxh_rate":804.07,"tcm_w48":0,"tcm_cum":122,"tcm_rate":223.46,"total_cum":561},{"district":"Liên Chiểu","ward":"Phường Liên Chiểu","pop":82123,"sxh_w48":59,"sxh_cum":516,"sxh_rate":628.33,"tcm_w48":3,"tcm_cum":151,"tcm_rate":183.87,"total_cum":667},{"district":"Liên Chiểu","ward":"Phường Hòa Khánh","pop":131038,"sxh_w48":48,"sxh_cum":484,"sxh_rate":369.36,"tcm_w48":0,"tcm_cum":145,"tcm_rate":110.65,"total_cum":629},{"district":"Cẩm  Lệ","ward":"Phường Cẩm Lệ","pop":86334,"sxh_w48":85,"sxh_cum":550,"sxh_rate":637.06,"tcm_w48":1,"tcm_cum":171,"tcm_rate":198.07,"total_cum":721},{"district":"Cẩm Lệ","ward":"Phường Hòa Xuân","pop":97798,"sxh_w48":51,"sxh_cum":375,"sxh_rate":383.44,"tcm_w48":0,"tcm_cum":180,"tcm_rate":184.05,"total_cum":555},{"district":"Hòa Vang","ward":"Xã Hòa Vang","pop":25492,"sxh_w48":8,"sxh_cum":108,"sxh_rate":423.66,"tcm_w48":0,"tcm_cum":50,"tcm_rate":196.14,"total_cum":158},{"district":"Hòa Vang","ward":"Xã Bà Nà","pop":21577,"sxh_w48":11,"sxh_cum":86,"sxh_rate":398.57,"tcm_w48":1,"tcm_cum":55,"tcm_rate":254.9,"total_cum":141},{"district":"Hòa Vang","ward":"Xã Hòa Tiến","pop":38721,"sxh_w48":18,"sxh_cum":187,"sxh_rate":482.94,"tcm_w48":0,"tcm_cum":63,"tcm_rate":162.7,"total_cum":250},{"district":"Núi Thành","ward":"Xã Núi Thành","pop":59512,"sxh_w48":9,"sxh_cum":109,"sxh_rate":183.16,"tcm_w48":0,"tcm_cum":73,"tcm_rate":122.66,"total_cum":182},{"district":"Núi Thành","ward":"Xã Tam Mỹ","pop":15440,"sxh_w48":0,"sxh_cum":20,"sxh_rate":129.53,"tcm_w48":0,"tcm_cum":14,"tcm_rate":90.67,"total_cum":34},{"district":"Núi Thành","ward":"Xã Tam Anh","pop":25798,"sxh_w48":6,"sxh_cum":54,"sxh_rate":209.32,"tcm_w48":0,"tcm_cum":67,"tcm_rate":259.71,"total_cum":121},{"district":"Núi Thành","ward":"Xã Đức Phú","pop":8266,"sxh_w48":0,"sxh_cum":4,"sxh_rate":48.39,"tcm_w48":0,"tcm_cum":10,"tcm_rate":120.98,"total_cum":14},{"district":"Núi Thành","ward":"Xã Tam Xuân","pop":36690,"sxh_w48":5,"sxh_cum":44,"sxh_rate":119.92,"tcm_w48":0,"tcm_cum":115,"tcm_rate":313.44,"total_cum":159},{"district":"Núi Thành","ward":"Xã Tam Hải","pop":6994,"sxh_w48":1,"sxh_cum":9,"sxh_rate":128.68,"tcm_w48":0,"tcm_cum":2,"tcm_rate":28.6,"total_cum":11},{"district":"Tam Kỳ","ward":"Phường Tam Kỳ","pop":32650,"sxh_w48":5,"sxh_cum":40,"sxh_rate":122.51,"tcm_w48":0,"tcm_cum":89,"tcm_rate":272.59,"total_cum":129},{"district":"Tam Kỳ","ward":"Phường Quảng Phú","pop":38855,"sxh_w48":12,"sxh_cum":60,"sxh_rate":154.42,"tcm_w48":0,"tcm_cum":63,"tcm_rate":162.14,"total_cum":123},{"district":"Tam Kỳ","ward":"Phường Hương Trà","pop":31067,"sxh_w48":9,"sxh_cum":37,"sxh_rate":119.1,"tcm_w48":0,"tcm_cum":56,"tcm_rate":180.26,"total_cum":93},{"district":"Tam Kỳ","ward":"Phường Bàn Thạch","pop":24490,"sxh_w48":25,"sxh_cum":155,"sxh_rate":632.91,"tcm_w48":0,"tcm_cum":97,"tcm_rate":396.08,"total_cum":252},{"district":"Phú Ninh","ward":"Xã Tây Hồ","pop":28893,"sxh_w48":15,"sxh_cum":99,"sxh_rate":342.64,"tcm_w48":0,"tcm_cum":83,"tcm_rate":287.27,"total_cum":182},{"district":"Phú Ninh","ward":"Xã Chiên Đàn","pop":28119,"sxh_w48":10,"sxh_cum":136,"sxh_rate":483.66,"tcm_w48":1,"tcm_cum":81,"tcm_rate":288.06,"total_cum":217},{"district":"Phú Ninh","ward":"Xã Phú Ninh","pop":23097,"sxh_w48":5,"sxh_cum":28,"sxh_rate":121.23,"tcm_w48":0,"tcm_cum":38,"tcm_rate":164.52,"total_cum":66},{"district":"Tiên Phước","ward":"Xã Lãnh Ngọc","pop":12153,"sxh_w48":0,"sxh_cum":11,"sxh_rate":90.51,"tcm_w48":0,"tcm_cum":24,"tcm_rate":197.48,"total_cum":35},{"district":"Tiên Phước","ward":"Xã Tiên Phước","pop":22672,"sxh_w48":3,"sxh_cum":26,"sxh_rate":114.68,"tcm_w48":0,"tcm_cum":59,"tcm_rate":260.23,"total_cum":85},{"district":"Tiên Phước","ward":"Xã Thạnh Bình","pop":19765,"sxh_w48":4,"sxh_cum":39,"sxh_rate":197.32,"tcm_w48":1,"tcm_cum":86,"tcm_rate":435.11,"total_cum":125},{"district":"Tiên Phước","ward":"Xã Sơn Cẩm Hà","pop":13784,"sxh_w48":4,"sxh_cum":20,"sxh_rate":145.1,"tcm_w48":2,"tcm_cum":15,"tcm_rate":108.82,"total_cum":35},{"district":"Bắc Trà My","ward":"Xã Trà Liên","pop":5779,"sxh_w48":1,"sxh_cum":5,"sxh_rate":86.52,"tcm_w48":0,"tcm_cum":10,"tcm_rate":173.04,"total_cum":15},{"district":"Bắc Trà My","ward":"Xã Trà Giáp","pop":5305,"sxh_w48":0,"sxh_cum":2,"sxh_rate":37.7,"tcm_w48":0,"tcm_cum":9,"tcm_rate":169.65,"total_cum":11},{"district":"Bắc Trà My","ward":"Xã Trà Tân","pop":5472,"sxh_w48":0,"sxh_cum":5,"sxh_rate":91.37,"tcm_w48":0,"tcm_cum":8,"tcm_rate":146.2,"total_cum":13},{"district":"Bắc Trà My","ward":"Xã Trà Đốc","pop":9246,"sxh_w48":2,"sxh_cum":8,"sxh_rate":86.52,"tcm_w48":0,"tcm_cum":14,"tcm_rate":151.42,"total_cum":22},{"district":"Bắc Trà My","ward":"Xã Trà My","pop":17269,"sxh_w48":3,"sxh_cum":15,"sxh_rate":86.86,"tcm_w48":1,"tcm_cum":29,"tcm_rate":167.93,"total_cum":44},{"district":"Nam Trà My","ward":"Xã Nam Trà My","pop":7976,"sxh_w48":1,"sxh_cum":6,"sxh_rate":75.23,"tcm_w48":0,"tcm_cum":6,"tcm_rate":75.23,"total_cum":12},{"district":"Nam Trà My","ward":"Xã Trà Tập","pop":7420,"sxh_w48":1,"sxh_cum":3,"sxh_rate":40.43,"tcm_w48":1,"tcm_cum":4,"tcm_rate":53.91,"total_cum":7},{"district":"Nam Trà My","ward":"Xã Trà Vân","pop":4648,"sxh_w48":0,"sxh_cum":1,"sxh_rate":21.51,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":1},{"district":"Nam Trà My","ward":"Xã Trà Linh","pop":6697,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":0},{"district":"Nam Trà My","ward":"Xã Trà Leng","pop":5950,"sxh_w48":0,"sxh_cum":11,"sxh_rate":184.87,"tcm_w48":0,"tcm_cum":3,"tcm_rate":50.42,"total_cum":14},{"district":"Thăng Bình","ward":"Xã Thăng Bình","pop":47142,"sxh_w48":106,"sxh_cum":572,"sxh_rate":1213.36,"tcm_w48":1,"tcm_cum":60,"tcm_rate":127.28,"total_cum":632},{"district":"Thăng Bình","ward":"Xã Thăng An","pop":42206,"sxh_w48":49,"sxh_cum":208,"sxh_rate":492.82,"tcm_w48":0,"tcm_cum":91,"tcm_rate":215.61,"total_cum":299},{"district":"Thăng Bình","ward":"Xã Thăng Trường","pop":22202,"sxh_w48":42,"sxh_cum":121,"sxh_rate":545,"tcm_w48":0,"tcm_cum":64,"tcm_rate":288.26,"total_cum":185},{"district":"Thăng Bình","ward":"Xã Thăng Điền","pop":34950,"sxh_w48":0,"sxh_cum":97,"sxh_rate":277.54,"tcm_w48":0,"tcm_cum":82,"tcm_rate":234.62,"total_cum":179},{"district":"Thăng Bình","ward":"Xã Thăng Phú","pop":12618,"sxh_w48":14,"sxh_cum":75,"sxh_rate":594.39,"tcm_w48":0,"tcm_cum":24,"tcm_rate":190.2,"total_cum":99},{"district":"Thăng Bình","ward":"Xã Đồng Dương","pop":19248,"sxh_w48":10,"sxh_cum":114,"sxh_rate":592.27,"tcm_w48":0,"tcm_cum":30,"tcm_rate":155.86,"total_cum":144},{"district":"Quế Sơn","ward":"Xã Quế Sơn Trung","pop":26246,"sxh_w48":9,"sxh_cum":51,"sxh_rate":194.32,"tcm_w48":1,"tcm_cum":21,"tcm_rate":80.01,"total_cum":72},{"district":"Quế Sơn","ward":"Xã Quế Sơn","pop":26389,"sxh_w48":2,"sxh_cum":43,"sxh_rate":162.95,"tcm_w48":0,"tcm_cum":19,"tcm_rate":72,"total_cum":62},{"district":"Quế Sơn","ward":"Xã Xuân Phú","pop":30912,"sxh_w48":49,"sxh_cum":340,"sxh_rate":1099.9,"tcm_w48":0,"tcm_cum":25,"tcm_rate":80.87,"total_cum":365},{"district":"Nông Sơn","ward":"Xã Nông Sơn","pop":17069,"sxh_w48":9,"sxh_cum":29,"sxh_rate":169.9,"tcm_w48":0,"tcm_cum":16,"tcm_rate":93.74,"total_cum":45},{"district":"Nông Sơn","ward":"Xã Quế Phước","pop":10332,"sxh_w48":0,"sxh_cum":4,"sxh_rate":38.71,"tcm_w48":0,"tcm_cum":23,"tcm_rate":222.61,"total_cum":27},{"district":"Duy Xuyên","ward":"Xã Duy Nghĩa","pop":26533,"sxh_w48":0,"sxh_cum":113,"sxh_rate":425.88,"tcm_w48":0,"tcm_cum":33,"tcm_rate":124.37,"total_cum":146},{"district":"Duy Xuyên","ward":"Xã Nam Phước","pop":48325,"sxh_w48":8,"sxh_cum":126,"sxh_rate":260.73,"tcm_w48":1,"tcm_cum":47,"tcm_rate":97.26,"total_cum":173},{"district":"Duy Xuyên","ward":"Xã Duy Xuyên","pop":26630,"sxh_w48":57,"sxh_cum":316,"sxh_rate":1186.63,"tcm_w48":0,"tcm_cum":14,"tcm_rate":52.57,"total_cum":330},{"district":"Duy Xuyên","ward":"Xã Thu Bồn","pop":29780,"sxh_w48":21,"sxh_cum":172,"sxh_rate":577.57,"tcm_w48":3,"tcm_cum":34,"tcm_rate":114.17,"total_cum":206},{"district":"Điện Bàn","ward":"Phường Điện Bàn","pop":36875,"sxh_w48":33,"sxh_cum":274,"sxh_rate":743.05,"tcm_w48":2,"tcm_cum":79,"tcm_rate":214.24,"total_cum":353},{"district":"Điện Bàn","ward":"Phường Điện Bàn Đông","pop":74167,"sxh_w48":126,"sxh_cum":681,"sxh_rate":918.2,"tcm_w48":0,"tcm_cum":180,"tcm_rate":242.7,"total_cum":861},{"district":"Điện Bàn","ward":"Phường An Thắng","pop":31290,"sxh_w48":34,"sxh_cum":209,"sxh_rate":667.95,"tcm_w48":0,"tcm_cum":67,"tcm_rate":214.13,"total_cum":276},{"district":"Điện Bàn","ward":"Phường Điện Bàn Bắc","pop":29285,"sxh_w48":86,"sxh_cum":528,"sxh_rate":1802.97,"tcm_w48":0,"tcm_cum":83,"tcm_rate":283.42,"total_cum":611},{"district":"Điện Bàn","ward":"Xã Điện Bàn Tây","pop":44473,"sxh_w48":22,"sxh_cum":284,"sxh_rate":638.59,"tcm_w48":0,"tcm_cum":60,"tcm_rate":134.91,"total_cum":344},{"district":"Điện Bàn","ward":"Xã Gò Nổi","pop":24902,"sxh_w48":14,"sxh_cum":58,"sxh_rate":232.91,"tcm_w48":0,"tcm_cum":32,"tcm_rate":128.5,"total_cum":90},{"district":"Hội An","ward":"Phường Hội An","pop":31364,"sxh_w48":35,"sxh_cum":198,"sxh_rate":631.3,"tcm_w48":0,"tcm_cum":43,"tcm_rate":137.1,"total_cum":241},{"district":"Hội An","ward":"Phường Hội An Đông","pop":29160,"sxh_w48":24,"sxh_cum":146,"sxh_rate":500.69,"tcm_w48":0,"tcm_cum":59,"tcm_rate":202.33,"total_cum":205},{"district":"Hội An","ward":"Phường Hội An Tây","pop":40955,"sxh_w48":90,"sxh_cum":408,"sxh_rate":996.22,"tcm_w48":0,"tcm_cum":78,"tcm_rate":190.45,"total_cum":486},{"district":"Hội An","ward":"Xã Tân Hiệp","pop":1976,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":3,"tcm_rate":151.82,"total_cum":3},{"district":"Đại Lộc","ward":"Xã Đại Lộc","pop":53650,"sxh_w48":38,"sxh_cum":221,"sxh_rate":411.93,"tcm_w48":1,"tcm_cum":43,"tcm_rate":80.15,"total_cum":264},{"district":"Đại Lộc","ward":"Xã Hà Nha","pop":30615,"sxh_w48":16,"sxh_cum":73,"sxh_rate":238.45,"tcm_w48":0,"tcm_cum":11,"tcm_rate":35.93,"total_cum":84},{"district":"Đại Lộc","ward":"Xã Thượng Đức","pop":17518,"sxh_w48":3,"sxh_cum":25,"sxh_rate":142.71,"tcm_w48":2,"tcm_cum":12,"tcm_rate":68.5,"total_cum":37},{"district":"Đại Lộc","ward":"Xã Vu Gia","pop":22033,"sxh_w48":3,"sxh_cum":46,"sxh_rate":208.78,"tcm_w48":0,"tcm_cum":17,"tcm_rate":77.16,"total_cum":63},{"district":"Đại Lộc","ward":"Xã Phú Thuận","pop":22309,"sxh_w48":7,"sxh_cum":58,"sxh_rate":259.98,"tcm_w48":1,"tcm_cum":17,"tcm_rate":76.2,"total_cum":75},{"district":"Nam Giang","ward":"Xã Thạnh Mỹ","pop":8309,"sxh_w48":2,"sxh_cum":52,"sxh_rate":625.83,"tcm_w48":0,"tcm_cum":1,"tcm_rate":12.04,"total_cum":53},{"district":"Nam Giang","ward":"Xã Bến Giằng","pop":7716,"sxh_w48":7,"sxh_cum":31,"sxh_rate":401.76,"tcm_w48":0,"tcm_cum":2,"tcm_rate":25.92,"total_cum":33},{"district":"Nam Giang","ward":"Xã Nam Giang","pop":4816,"sxh_w48":0,"sxh_cum":1,"sxh_rate":20.76,"tcm_w48":0,"tcm_cum":2,"tcm_rate":41.53,"total_cum":3},{"district":"Nam Giang","ward":"Xã Đắc Pring","pop":2665,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":1,"tcm_rate":37.52,"total_cum":1},{"district":"Nam Giang","ward":"Xã La Dêê","pop":2343,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":7,"tcm_rate":298.76,"total_cum":7},{"district":"Nam Giang","ward":"Xã La Êê","pop":2095,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":1,"tcm_rate":47.73,"total_cum":1},{"district":"Đông Giang","ward":"Xã Sông Vàng","pop":5812,"sxh_w48":2,"sxh_cum":4,"sxh_rate":68.82,"tcm_w48":1,"tcm_cum":6,"tcm_rate":103.23,"total_cum":10},{"district":"Đông Giang","ward":"Xã Sông Kôn","pop":7425,"sxh_w48":1,"sxh_cum":1,"sxh_rate":13.47,"tcm_w48":0,"tcm_cum":4,"tcm_rate":53.87,"total_cum":5},{"district":"Đông Giang","ward":"Xã Đông Giang","pop":9008,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":1,"tcm_rate":11.1,"total_cum":1},{"district":"Đông Giang","ward":"Xã Bến Hiên","pop":4151,"sxh_w48":0,"sxh_cum":1,"sxh_rate":24.09,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":1},{"district":"Tây Giang","ward":"Xã Avương","pop":4986,"sxh_w48":0,"sxh_cum":1,"sxh_rate":20.06,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":1},{"district":"Tây Giang","ward":"Xã Tây Giang","pop":9029,"sxh_w48":0,"sxh_cum":6,"sxh_rate":66.45,"tcm_w48":0,"tcm_cum":2,"tcm_rate":22.15,"total_cum":8},{"district":"Tây Giang","ward":"Xã Hùng Sơn","pop":8124,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":0},{"district":"Hiệp Đức","ward":"Xã Hiệp Đức","pop":12751,"sxh_w48":3,"sxh_cum":43,"sxh_rate":337.23,"tcm_w48":1,"tcm_cum":6,"tcm_rate":47.06,"total_cum":49},{"district":"Hiệp Đức","ward":"Xã Việt An","pop":19660,"sxh_w48":2,"sxh_cum":21,"sxh_rate":106.82,"tcm_w48":0,"tcm_cum":9,"tcm_rate":45.78,"total_cum":30},{"district":"Hiệp Đức","ward":"Xã Phước Trà","pop":5933,"sxh_w48":0,"sxh_cum":3,"sxh_rate":50.56,"tcm_w48":0,"tcm_cum":1,"tcm_rate":16.85,"total_cum":4},{"district":"Phước Sơn","ward":"Xã Khâm Đức","pop":9376,"sxh_w48":5,"sxh_cum":183,"sxh_rate":1951.79,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":183},{"district":"Phước Sơn","ward":"Xã Phước Năng","pop":6511,"sxh_w48":0,"sxh_cum":8,"sxh_rate":122.87,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":8},{"district":"Phước Sơn","ward":"Xã Phước Chánh","pop":3916,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":0},{"district":"Phước Sơn","ward":"Xã Phước Thành","pop":4047,"sxh_w48":0,"sxh_cum":0,"sxh_rate":0,"tcm_w48":0,"tcm_cum":0,"tcm_rate":0,"total_cum":0},{"district":"Phước Sơn","ward":"Xã Phước Hiệp","pop":4105,"sxh_w48":0,"sxh_cum":2,"sxh_rate":48.72,"tcm_w48":0,"tcm_cum":5,"tcm_rate":121.8,"total_cum":7}]};
+    window.CDC_2026_MACRO_DATA = {"sheetId":"1lCHJzAgXeHj13K8avXetNlLKCmyCo_OHLNcPPh_bFRg","currentReportWeek":49,"kpis":{"updatedWeek":"Tuần 49 (30/11/2026 – 06/12/2026)","updatedDate":"2026-12-06","totalCases2026":21883,"totalThisWeek":2144,"totalPopulation":2866101,"totalDeaths":0,"incidenceRatePer100k":763.5,"sxh":{"total2026":17128,"thisWeek":2108,"prevWeek":2078,"weekChange":"Tăng 1%","samePeriod2025":3744,"ratio2025":"Tăng 4,6 lần","odnTotal":950,"odnThisWeek":77,"odnPrevWeek":67,"odnWeekChange":"Tăng 15%","odn2025":177,"odnRatio2025":"Tăng 5,4 lần"},"tcm":{"total2026":4755,"thisWeek":36,"prevWeek":37,"weekChange":"Giảm 3%","samePeriod2025":1982,"ratio2025":"Tăng 2,4 lần","odnTotal":78,"odnThisWeek":0,"odnPrevWeek":1,"odnWeekChange":"Giảm 100%","odn2025":8,"odnRatio2025":"Tăng 9,8 lần"},"odnSummary":{"total":1028,"thisWeek":77}},"weekRanges":[{"week":"T1","num":1,"label":"Tuần 1","from":"29/12/2025","to":"04/01/2026"},{"week":"T2","num":2,"label":"Tuần 2","from":"05/01/2026","to":"11/01/2026"},{"week":"T3","num":3,"label":"Tuần 3","from":"12/01/2026","to":"18/01/2026"},{"week":"T4","num":4,"label":"Tuần 4","from":"19/01/2026","to":"25/01/2026"},{"week":"T5","num":5,"label":"Tuần 5","from":"26/01/2026","to":"01/02/2026"},{"week":"T6","num":6,"label":"Tuần 6","from":"02/02/2026","to":"08/02/2026"},{"week":"T7","num":7,"label":"Tuần 7","from":"09/02/2026","to":"15/02/2026"},{"week":"T8","num":8,"label":"Tuần 8","from":"16/02/2026","to":"22/02/2026"},{"week":"T9","num":9,"label":"Tuần 9","from":"23/02/2026","to":"01/03/2026"},{"week":"T10","num":10,"label":"Tuần 10","from":"02/03/2026","to":"08/03/2026"},{"week":"T11","num":11,"label":"Tuần 11","from":"09/03/2026","to":"15/03/2026"},{"week":"T12","num":12,"label":"Tuần 12","from":"16/03/2026","to":"22/03/2026"},{"week":"T13","num":13,"label":"Tuần 13","from":"23/03/2026","to":"29/03/2026"},{"week":"T14","num":14,"label":"Tuần 14","from":"30/03/2026","to":"05/04/2026"},{"week":"T15","num":15,"label":"Tuần 15","from":"06/04/2026","to":"12/04/2026"},{"week":"T16","num":16,"label":"Tuần 16","from":"13/04/2026","to":"19/04/2026"},{"week":"T17","num":17,"label":"Tuần 17","from":"20/04/2026","to":"26/04/2026"},{"week":"T18","num":18,"label":"Tuần 18","from":"27/04/2026","to":"03/05/2026"},{"week":"T19","num":19,"label":"Tuần 19","from":"04/05/2026","to":"10/05/2026"},{"week":"T20","num":20,"label":"Tuần 20","from":"11/05/2026","to":"17/05/2026"},{"week":"T21","num":21,"label":"Tuần 21","from":"18/05/2026","to":"24/05/2026"},{"week":"T22","num":22,"label":"Tuần 22","from":"25/05/2026","to":"31/05/2026"},{"week":"T23","num":23,"label":"Tuần 23","from":"01/06/2026","to":"07/06/2026"},{"week":"T24","num":24,"label":"Tuần 24","from":"08/06/2026","to":"14/06/2026"},{"week":"T25","num":25,"label":"Tuần 25","from":"15/06/2026","to":"21/06/2026"},{"week":"T26","num":26,"label":"Tuần 26","from":"22/06/2026","to":"28/06/2026"},{"week":"T27","num":27,"label":"Tuần 27","from":"29/06/2026","to":"05/07/2026"},{"week":"T28","num":28,"label":"Tuần 28","from":"06/07/2026","to":"12/07/2026"},{"week":"T29","num":29,"label":"Tuần 29","from":"13/07/2026","to":"19/07/2026"},{"week":"T30","num":30,"label":"Tuần 30","from":"20/07/2026","to":"26/07/2026"},{"week":"T31","num":31,"label":"Tuần 31","from":"27/07/2026","to":"02/08/2026"},{"week":"T32","num":32,"label":"Tuần 32","from":"03/08/2026","to":"09/08/2026"},{"week":"T33","num":33,"label":"Tuần 33","from":"10/08/2026","to":"16/08/2026"},{"week":"T34","num":34,"label":"Tuần 34","from":"17/08/2026","to":"23/08/2026"},{"week":"T35","num":35,"label":"Tuần 35","from":"24/08/2026","to":"30/08/2026"},{"week":"T36","num":36,"label":"Tuần 36","from":"31/08/2026","to":"06/09/2026"},{"week":"T37","num":37,"label":"Tuần 37","from":"07/09/2026","to":"13/09/2026"},{"week":"T38","num":38,"label":"Tuần 38","from":"14/09/2026","to":"20/09/2026"},{"week":"T39","num":39,"label":"Tuần 39","from":"21/09/2026","to":"27/09/2026"},{"week":"T40","num":40,"label":"Tuần 40","from":"28/09/2026","to":"04/10/2026"},{"week":"T41","num":41,"label":"Tuần 41","from":"05/10/2026","to":"11/10/2026"},{"week":"T42","num":42,"label":"Tuần 42","from":"12/10/2026","to":"18/10/2026"},{"week":"T43","num":43,"label":"Tuần 43","from":"19/10/2026","to":"25/10/2026"},{"week":"T44","num":44,"label":"Tuần 44","from":"26/10/2026","to":"01/11/2026"},{"week":"T45","num":45,"label":"Tuần 45","from":"02/11/2026","to":"08/11/2026"},{"week":"T46","num":46,"label":"Tuần 46","from":"09/11/2026","to":"15/11/2026"},{"week":"T47","num":47,"label":"Tuần 47","from":"16/11/2026","to":"22/11/2026"},{"week":"T48","num":48,"label":"Tuần 48","from":"23/11/2026","to":"29/11/2026"},{"week":"T49","num":49,"label":"Tuần 49","from":"30/11/2026","to":"06/12/2026"},{"week":"T50","num":50,"label":"Tuần 50","from":"07/12/2026","to":"13/12/2026"},{"week":"T51","num":51,"label":"Tuần 51","from":"14/12/2026","to":"20/12/2026"},{"week":"T52","num":52,"label":"Tuần 52","from":"21/12/2026","to":"27/12/2026"}],"weeklyTrends":[{"week":"T1","label":"Tuần 1","sxh_2026":72,"sxh_2025":91,"tcm_2026":25,"tcm_2025":20,"odn_sxh_2026":2,"total_2026":97},{"week":"T2","label":"Tuần 2","sxh_2026":94,"sxh_2025":191,"tcm_2026":38,"tcm_2025":50,"odn_sxh_2026":1,"total_2026":132},{"week":"T3","label":"Tuần 3","sxh_2026":108,"sxh_2025":261,"tcm_2026":18,"tcm_2025":77,"odn_sxh_2026":4,"total_2026":126},{"week":"T4","label":"Tuần 4","sxh_2026":80,"sxh_2025":293,"tcm_2026":28,"tcm_2025":90,"odn_sxh_2026":9,"total_2026":108},{"week":"T5","label":"Tuần 5","sxh_2026":79,"sxh_2025":312,"tcm_2026":34,"tcm_2025":100,"odn_sxh_2026":4,"total_2026":113},{"week":"T6","label":"Tuần 6","sxh_2026":86,"sxh_2025":337,"tcm_2026":25,"tcm_2025":115,"odn_sxh_2026":4,"total_2026":111},{"week":"T7","label":"Tuần 7","sxh_2026":49,"sxh_2025":379,"tcm_2026":22,"tcm_2025":157,"odn_sxh_2026":1,"total_2026":71},{"week":"T8","label":"Tuần 8","sxh_2026":14,"sxh_2025":403,"tcm_2026":3,"tcm_2025":176,"odn_sxh_2026":0,"total_2026":17},{"week":"T9","label":"Tuần 9","sxh_2026":46,"sxh_2025":436,"tcm_2026":41,"tcm_2025":197,"odn_sxh_2026":0,"total_2026":87},{"week":"T10","label":"Tuần 10","sxh_2026":37,"sxh_2025":448,"tcm_2026":45,"tcm_2025":214,"odn_sxh_2026":3,"total_2026":82},{"week":"T11","label":"Tuần 11","sxh_2026":33,"sxh_2025":470,"tcm_2026":53,"tcm_2025":237,"odn_sxh_2026":1,"total_2026":86},{"week":"T12","label":"Tuần 12","sxh_2026":46,"sxh_2025":493,"tcm_2026":65,"tcm_2025":270,"odn_sxh_2026":2,"total_2026":111},{"week":"T13","label":"Tuần 13","sxh_2026":46,"sxh_2025":518,"tcm_2026":86,"tcm_2025":312,"odn_sxh_2026":1,"total_2026":132},{"week":"T14","label":"Tuần 14","sxh_2026":36,"sxh_2025":540,"tcm_2026":105,"tcm_2025":362,"odn_sxh_2026":3,"total_2026":141},{"week":"T15","label":"Tuần 15","sxh_2026":36,"sxh_2025":554,"tcm_2026":215,"tcm_2025":415,"odn_sxh_2026":1,"total_2026":251},{"week":"T16","label":"Tuần 16","sxh_2026":33,"sxh_2025":579,"tcm_2026":220,"tcm_2025":495,"odn_sxh_2026":2,"total_2026":253},{"week":"T17","label":"Tuần 17","sxh_2026":43,"sxh_2025":597,"tcm_2026":230,"tcm_2025":552,"odn_sxh_2026":2,"total_2026":273},{"week":"T18","label":"Tuần 18","sxh_2026":28,"sxh_2025":607,"tcm_2026":179,"tcm_2025":584,"odn_sxh_2026":0,"total_2026":207},{"week":"T19","label":"Tuần 19","sxh_2026":34,"sxh_2025":627,"tcm_2026":196,"tcm_2025":641,"odn_sxh_2026":1,"total_2026":230},{"week":"T20","label":"Tuần 20","sxh_2026":35,"sxh_2025":664,"tcm_2026":195,"tcm_2025":713,"odn_sxh_2026":4,"total_2026":230},{"week":"T21","label":"Tuần 21","sxh_2026":43,"sxh_2025":692,"tcm_2026":207,"tcm_2025":776,"odn_sxh_2026":0,"total_2026":250},{"week":"T22","label":"Tuần 22","sxh_2026":41,"sxh_2025":706,"tcm_2026":233,"tcm_2025":838,"odn_sxh_2026":2,"total_2026":274},{"week":"T23","label":"Tuần 23","sxh_2026":37,"sxh_2025":724,"tcm_2026":157,"tcm_2025":903,"odn_sxh_2026":4,"total_2026":194},{"week":"T24","label":"Tuần 24","sxh_2026":58,"sxh_2025":748,"tcm_2026":133,"tcm_2025":953,"odn_sxh_2026":3,"total_2026":191},{"week":"T25","label":"Tuần 25","sxh_2026":74,"sxh_2025":776,"tcm_2026":145,"tcm_2025":1004,"odn_sxh_2026":1,"total_2026":219},{"week":"T26","label":"Tuần 26","sxh_2026":48,"sxh_2025":796,"tcm_2026":121,"tcm_2025":1044,"odn_sxh_2026":1,"total_2026":169},{"week":"T27","label":"Tuần 27","sxh_2026":81,"sxh_2025":820,"tcm_2026":141,"tcm_2025":1065,"odn_sxh_2026":3,"total_2026":222},{"week":"T28","label":"Tuần 28","sxh_2026":61,"sxh_2025":853,"tcm_2026":140,"tcm_2025":1107,"odn_sxh_2026":3,"total_2026":201},{"week":"T29","label":"Tuần 29","sxh_2026":108,"sxh_2025":889,"tcm_2026":137,"tcm_2025":1156,"odn_sxh_2026":8,"total_2026":245},{"week":"T30","label":"Tuần 30","sxh_2026":96,"sxh_2025":930,"tcm_2026":133,"tcm_2025":1180,"odn_sxh_2026":10,"total_2026":229},{"week":"T31","label":"Tuần 31","sxh_2026":158,"sxh_2025":997,"tcm_2026":132,"tcm_2025":1212,"odn_sxh_2026":12,"total_2026":290},{"week":"T32","label":"Tuần 32","sxh_2026":152,"sxh_2025":1051,"tcm_2026":108,"tcm_2025":1255,"odn_sxh_2026":11,"total_2026":260},{"week":"T33","label":"Tuần 33","sxh_2026":159,"sxh_2025":1125,"tcm_2026":121,"tcm_2025":1302,"odn_sxh_2026":10,"total_2026":280},{"week":"T34","label":"Tuần 34","sxh_2026":170,"sxh_2025":1209,"tcm_2026":138,"tcm_2025":1356,"odn_sxh_2026":12,"total_2026":308},{"week":"T35","label":"Tuần 35","sxh_2026":249,"sxh_2025":1305,"tcm_2026":78,"tcm_2025":1399,"odn_sxh_2026":29,"total_2026":327},{"week":"T36","label":"Tuần 36","sxh_2026":249,"sxh_2025":1397,"tcm_2026":41,"tcm_2025":1446,"odn_sxh_2026":22,"total_2026":290},{"week":"T37","label":"Tuần 37","sxh_2026":394,"sxh_2025":1508,"tcm_2026":53,"tcm_2025":1521,"odn_sxh_2026":36,"total_2026":447},{"week":"T38","label":"Tuần 38","sxh_2026":397,"sxh_2025":1619,"tcm_2026":73,"tcm_2025":1583,"odn_sxh_2026":28,"total_2026":470},{"week":"T39","label":"Tuần 39","sxh_2026":351,"sxh_2025":1739,"tcm_2026":68,"tcm_2025":1652,"odn_sxh_2026":24,"total_2026":419},{"week":"T40","label":"Tuần 40","sxh_2026":462,"sxh_2025":1906,"tcm_2026":65,"tcm_2025":1704,"odn_sxh_2026":40,"total_2026":527},{"week":"T41","label":"Tuần 41","sxh_2026":494,"sxh_2025":2138,"tcm_2026":65,"tcm_2025":1750,"odn_sxh_2026":40,"total_2026":559},{"week":"T42","label":"Tuần 42","sxh_2026":706,"sxh_2025":2356,"tcm_2026":69,"tcm_2025":1810,"odn_sxh_2026":69,"total_2026":775},{"week":"T43","label":"Tuần 43","sxh_2026":765,"sxh_2025":2565,"tcm_2026":69,"tcm_2025":1836,"odn_sxh_2026":56,"total_2026":834},{"week":"T44","label":"Tuần 44","sxh_2026":1016,"sxh_2025":2712,"tcm_2026":73,"tcm_2025":1858,"odn_sxh_2026":67,"total_2026":1089},{"week":"T45","label":"Tuần 45","sxh_2026":1394,"sxh_2025":2914,"tcm_2026":63,"tcm_2025":1874,"odn_sxh_2026":89,"total_2026":1457},{"week":"T46","label":"Tuần 46","sxh_2026":1925,"sxh_2025":3145,"tcm_2026":52,"tcm_2025":1893,"odn_sxh_2026":87,"total_2026":1977},{"week":"T47","label":"Tuần 47","sxh_2026":2219,"sxh_2025":3384,"tcm_2026":44,"tcm_2025":1923,"odn_sxh_2026":94,"total_2026":2263},{"week":"T48","label":"Tuần 48","sxh_2026":2078,"sxh_2025":3579,"tcm_2026":37,"tcm_2025":1948,"odn_sxh_2026":67,"total_2026":2115},{"week":"T49","label":"Tuần 49","sxh_2026":2108,"sxh_2025":3744,"tcm_2026":36,"tcm_2025":1982,"odn_sxh_2026":77,"total_2026":2144}],"monthlyTrends2026":[{"month":"Tháng 01","sxh_2026":354,"tcm_2026":109,"sxh_2025":293,"total_2026":463},{"month":"Tháng 02","sxh_2026":228,"tcm_2026":84,"sxh_2025":110,"total_2026":312},{"month":"Tháng 03","sxh_2026":208,"tcm_2026":290,"sxh_2025":115,"total_2026":498},{"month":"Tháng 04","sxh_2026":148,"tcm_2026":770,"sxh_2025":79,"total_2026":918},{"month":"Tháng 05","sxh_2026":140,"tcm_2026":777,"sxh_2025":95,"total_2026":917},{"month":"Tháng 06","sxh_2026":258,"tcm_2026":789,"sxh_2025":104,"total_2026":1047},{"month":"Tháng 07","sxh_2026":346,"tcm_2026":551,"sxh_2025":134,"total_2026":897},{"month":"Tháng 08","sxh_2026":888,"tcm_2026":577,"sxh_2025":375,"total_2026":1465},{"month":"Tháng 09","sxh_2026":1391,"tcm_2026":235,"sxh_2025":434,"total_2026":1626},{"month":"Tháng 10","sxh_2026":3443,"tcm_2026":341,"sxh_2025":973,"total_2026":3784},{"month":"Tháng 11","sxh_2026":7616,"tcm_2026":196,"sxh_2025":867,"total_2026":7812},{"month":"Tháng 12","sxh_2026":2108,"tcm_2026":36,"sxh_2025":165,"total_2026":2144}],"hotspots":{"sxhTopCases":[{"ward":"Phường Ngũ Hành Sơn","cases":295,"rate":1670.9,"district":"Ngũ Hành Sơn","cum":1862},{"ward":"Phường Thanh Khê","cases":120,"rate":451.1,"district":"Thanh Khê","cum":823},{"ward":"Phường An Khê","cases":118,"rate":1069.0,"district":"Thanh Khê","cum":1038},{"ward":"Phường An Hải","cases":114,"rate":717.9,"district":"Sơn Trà","cum":703},{"ward":"Phường Cẩm Lệ","cases":98,"rate":750.6,"district":"Cẩm Lệ","cum":648},{"ward":"Phường Sơn Trà","cases":97,"rate":1061.2,"district":"Sơn Trà","cum":878},{"ward":"Xã Thăng Điền","cases":85,"rate":520.7,"district":"Thăng Bình","cum":182},{"ward":"Phường Hải Châu","cases":72,"rate":382.0,"district":"Hải Châu","cum":413},{"ward":"Xã Thăng Bình","cases":69,"rate":1359.7,"district":"Thăng Bình","cum":641},{"ward":"Phường Điện Bàn Bắc","cases":65,"rate":2024.9,"district":"Điện Bàn","cum":593}],"sxhTopRates":[{"ward":"Phường Điện Bàn Bắc","rate":2024.9,"cases":593,"district":"Điện Bàn","pop":29285},{"ward":"Xã Khâm Đức","rate":1994.5,"cases":187,"district":"Phước Sơn","pop":9376},{"ward":"Phường Ngũ Hành Sơn","rate":1670.9,"cases":1862,"district":"Ngũ Hành Sơn","pop":111434},{"ward":"Xã Thăng Bình","rate":1359.7,"cases":641,"district":"Thăng Bình","pop":47142},{"ward":"Xã Xuân Phú","rate":1281.1,"cases":396,"district":"Quế Sơn","pop":30912},{"ward":"Xã Duy Xuyên","rate":1186.6,"cases":316,"district":"Duy Xuyên","pop":26630},{"ward":"Phường Hội An Tây","rate":1101.2,"cases":451,"district":"Hội An","pop":40955},{"ward":"Phường An Khê","rate":1069.0,"cases":1038,"district":"Thanh Khê","pop":97096},{"ward":"Phường Sơn Trà","rate":1061.2,"cases":878,"district":"Sơn Trà","pop":82733},{"ward":"Phường Điện Bàn Đông","rate":918.2,"cases":681,"district":"Điện Bàn","pop":74167}],"tcmTopCases":[{"ward":"Phường Thanh Khê","cases":4,"rate":142.5,"district":"Thanh Khê"},{"ward":"Phường Ngũ Hành Sơn","cases":4,"rate":255.8,"district":"Ngũ Hành Sơn"},{"ward":"Phường Liên Chiểu","cases":3,"rate":187.5,"district":"Liên Chiểu"},{"ward":"Phường Sơn Trà","cases":2,"rate":201.8,"district":"Sơn Trà"},{"ward":"Xã Tam Xuân","cases":2,"rate":318.9,"district":"Núi Thành"}]},"wards":[{"district":"Hải Châu","ward":"Phường Hải Châu","pop":108108,"sxh_w":72,"sxh_cum":413,"sxh_4w":210,"sxh_rate":382.03,"tcm_w":0,"tcm_cum":133,"tcm_rate":123.03,"odn_w":0,"odn_cum":14,"total_cum":546,"w_sxh":[4,3,7,9,3,10,1,2,2,1,2,5,3,0,1,0,2,1,2,2,1,4,1,1,5,0,1,1,2,4,6,2,4,1,0,5,12,8,2,12,8,11,23,12,17,33,45,60,72,0],"w_tcm":[0,2,0,0,2,0,0,0,1,0,0,5,5,7,8,8,5,6,4,15,5,8,6,2,1,1,3,7,3,5,1,1,0,3,0,2,2,4,1,0,1,2,0,2,4,0,0,1,0,0],"w_odn":[0,0,0,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0,0,1,0,1,1,0,1,2,1,1,0,0]},{"district":"Hải Châu","ward":"Phường Hòa Cường","pop":90751,"sxh_w":0,"sxh_cum":480,"sxh_4w":205,"sxh_rate":528.92,"tcm_w":0,"tcm_cum":166,"tcm_rate":182.92,"odn_w":3,"odn_cum":17,"total_cum":646,"w_sxh":[0,6,7,9,10,6,5,1,3,2,1,3,6,2,2,1,1,0,1,2,3,4,5,0,7,0,7,2,5,0,3,3,3,6,3,1,5,9,8,8,18,18,15,27,47,46,67,92,0,0],"w_tcm":[3,5,1,2,0,2,0,0,1,3,3,4,3,3,5,18,12,8,10,3,6,10,7,2,3,2,10,2,4,5,2,1,1,2,2,1,3,3,3,1,3,0,0,1,0,1,4,1,0,0],"w_odn":[0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1,1,1,2,1,2,3,1]},{"district":"Thanh Khê","ward":"Phường Thanh Khê","pop":182432,"sxh_w":120,"sxh_cum":823,"sxh_4w":415,"sxh_rate":451.13,"tcm_w":4,"tcm_cum":260,"tcm_rate":142.52,"odn_w":2,"odn_cum":33,"total_cum":1083,"w_sxh":[8,6,9,6,5,11,8,2,6,3,9,3,5,0,2,3,5,4,1,3,2,2,1,3,2,0,0,1,3,3,5,7,7,3,11,12,8,15,18,15,10,26,22,46,87,99,116,80,120,0],"w_tcm":[0,1,3,2,0,0,2,0,1,2,4,7,4,10,14,8,17,9,7,13,13,19,8,4,9,5,7,5,8,11,7,5,7,5,4,2,3,4,3,1,1,4,0,5,3,4,2,3,4,0],"w_odn":[0,1,1,1,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,1,0,1,0,1,1,1,0,0,2,3,1,3,4,4,2,2,2]},{"district":"Thanh Khê","ward":"Phường An Khê","pop":97096,"sxh_w":118,"sxh_cum":1038,"sxh_4w":510,"sxh_rate":1069.05,"tcm_w":0,"tcm_cum":187,"tcm_rate":192.59,"odn_w":10,"odn_cum":91,"total_cum":1225,"w_sxh":[3,10,7,2,4,9,3,0,5,5,1,3,2,0,2,2,1,2,1,3,1,0,6,3,4,3,3,4,6,7,11,17,15,10,14,21,16,20,10,27,41,44,55,47,78,139,150,103,118,0],"w_tcm":[2,2,4,2,9,6,0,1,6,1,4,4,2,4,8,6,7,6,9,10,3,11,4,7,7,6,6,0,1,5,10,1,3,4,2,2,1,1,5,1,1,0,3,1,1,5,3,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,1,0,0,0,0,0,0,2,0,0,0,0,0,1,1,0,3,1,1,2,2,2,2,0,0,10,4,6,3,6,14,8,10,10,0]},{"district":"Sơn Trà","ward":"Phường An Hải","pop":97928,"sxh_w":114,"sxh_cum":703,"sxh_4w":329,"sxh_rate":717.87,"tcm_w":0,"tcm_cum":124,"tcm_rate":126.62,"odn_w":2,"odn_cum":62,"total_cum":827,"w_sxh":[4,6,4,4,5,2,1,1,2,2,0,1,0,1,1,1,3,2,1,2,2,3,3,4,7,2,4,3,4,1,6,6,8,6,8,9,15,22,25,17,20,30,27,35,64,66,76,73,114,0],"w_tcm":[0,2,0,1,3,1,0,0,0,1,1,2,6,7,3,5,4,7,7,6,10,7,12,3,8,0,5,3,1,3,0,2,1,1,2,1,1,1,2,1,2,2,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,1,3,2,2,3,5,9,3,6,5,5,5,5,2,0]},{"district":"Sơn Trà","ward":"Phường Sơn Trà","pop":82733,"sxh_w":97,"sxh_cum":878,"sxh_4w":413,"sxh_rate":1061.25,"tcm_w":2,"tcm_cum":167,"tcm_rate":201.85,"odn_w":3,"odn_cum":60,"total_cum":1045,"w_sxh":[1,1,4,3,3,5,1,0,2,0,0,0,1,0,1,1,0,0,1,0,1,1,1,1,2,1,4,4,3,5,8,10,9,10,13,15,25,34,17,19,26,35,39,76,82,95,128,93,97,0],"w_tcm":[1,0,0,0,1,1,0,0,1,0,1,1,4,3,11,3,11,6,12,5,4,5,11,5,12,7,3,3,4,6,8,3,3,2,3,2,3,4,1,3,0,0,1,3,0,2,2,4,2,0],"w_odn":[0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,2,1,2,2,3,4,1,2,2,5,5,6,5,5,5,3,3,5]},{"district":"Ngũ Hành Sơn","ward":"Phường Ngũ Hành Sơn","pop":111434,"sxh_w":295,"sxh_cum":1862,"sxh_4w":955,"sxh_rate":1670.94,"tcm_w":4,"tcm_cum":285,"tcm_rate":255.76,"odn_w":7,"odn_cum":110,"total_cum":2147,"w_sxh":[0,4,8,7,4,4,4,2,0,4,1,3,3,4,3,2,2,2,0,0,2,3,3,4,7,0,16,8,12,16,25,18,28,19,42,23,37,61,38,36,46,68,74,116,148,226,230,204,295,0],"w_tcm":[0,3,2,1,2,3,6,2,0,4,7,3,7,8,14,14,16,18,17,14,12,4,7,5,7,0,7,10,5,8,5,4,7,6,5,3,5,5,4,5,4,4,3,5,5,1,1,3,4,0],"w_odn":[0,0,0,2,2,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,3,0,1,3,3,2,1,0,5,5,5,5,2,3,4,9,2,11,9,8,9,6,7,0]},{"district":"Liên Chiểu","ward":"Phường Hải Vân","pop":54597,"sxh_w":50,"sxh_cum":489,"sxh_4w":223,"sxh_rate":895.65,"tcm_w":0,"tcm_cum":122,"tcm_rate":223.46,"odn_w":2,"odn_cum":28,"total_cum":611,"w_sxh":[3,2,1,1,4,3,2,0,1,2,1,4,2,3,1,1,2,0,0,2,4,2,0,3,0,5,5,1,1,1,2,2,2,4,8,7,16,13,19,13,15,17,32,30,29,49,81,43,50,0],"w_tcm":[2,1,1,1,1,0,0,0,0,0,1,0,1,2,6,9,6,5,5,5,6,11,2,3,0,6,3,1,0,2,4,2,3,5,3,2,1,4,0,3,5,5,1,2,0,1,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,2,0,1,1,1,3,0,1,6,0,4,4,2,0]},{"district":"Liên Chiểu","ward":"Phường Liên Chiểu","pop":82123,"sxh_w":58,"sxh_cum":574,"sxh_4w":268,"sxh_rate":698.95,"tcm_w":3,"tcm_cum":154,"tcm_rate":187.52,"odn_w":5,"odn_cum":35,"total_cum":728,"w_sxh":[3,6,5,2,4,3,1,0,1,2,2,1,2,2,5,2,2,3,2,1,2,0,1,1,0,4,1,1,4,0,3,2,4,4,7,7,11,14,7,10,12,22,40,46,54,91,60,59,58,0],"w_tcm":[2,2,0,1,1,3,0,0,2,2,2,3,4,4,3,8,5,2,2,5,6,10,8,10,0,8,2,4,8,4,3,0,2,3,5,2,0,0,4,2,3,1,0,4,3,3,2,3,3,0],"w_odn":[0,0,1,1,0,0,0,0,0,0,1,0,1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,1,0,2,0,2,1,1,3,6,1,5,5,3]},{"district":"Liên Chiểu","ward":"Phường Hòa Khánh","pop":131038,"sxh_w":36,"sxh_cum":520,"sxh_4w":204,"sxh_rate":396.83,"tcm_w":0,"tcm_cum":145,"tcm_rate":110.65,"odn_w":2,"odn_cum":42,"total_cum":665,"w_sxh":[2,2,10,3,6,4,6,0,2,1,2,3,2,2,3,1,2,4,4,1,4,1,1,3,0,3,0,3,2,2,3,5,5,3,6,9,17,6,17,14,19,17,28,35,53,60,60,48,36,0],"w_tcm":[3,1,0,0,1,0,1,0,2,5,2,3,0,4,4,6,3,4,6,2,6,8,8,4,0,11,0,3,1,5,5,6,4,9,2,1,2,1,5,2,2,1,3,4,3,2,0,0,0,0],"w_odn":[0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,3,0,0,2,2,0,2,6,6,7,4,2,2,0]},{"district":"Cẩm Lệ","ward":"Phường Cẩm Lệ","pop":86334,"sxh_w":98,"sxh_cum":648,"sxh_4w":348,"sxh_rate":750.57,"tcm_w":0,"tcm_cum":171,"tcm_rate":198.07,"odn_w":0,"odn_cum":37,"total_cum":819,"w_sxh":[8,2,2,5,3,3,2,0,2,3,3,2,1,2,0,2,1,0,1,1,1,4,2,1,4,1,0,3,2,2,4,1,3,12,3,13,10,8,16,24,12,29,35,38,29,67,98,85,98,0],"w_tcm":[1,1,1,5,1,1,0,0,4,0,3,1,6,0,10,17,16,17,11,6,5,11,4,4,2,2,2,3,1,0,3,1,0,8,3,3,1,0,2,7,1,2,1,1,1,0,1,1,0,0],"w_odn":[2,0,0,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,1,2,0,1,2,0,4,3,2,3,3,2,2,5,0,0,0]},{"district":"Cẩm Lệ","ward":"Phường Hòa Xuân","pop":97798,"sxh_w":59,"sxh_cum":434,"sxh_4w":198,"sxh_rate":443.77,"tcm_w":0,"tcm_cum":180,"tcm_rate":184.05,"odn_w":3,"odn_cum":32,"total_cum":614,"w_sxh":[5,6,2,2,2,1,0,1,0,0,2,2,2,3,1,1,0,1,2,3,2,0,1,2,1,1,5,1,0,0,4,2,2,1,9,3,0,10,6,18,20,19,22,30,41,45,43,51,59,0],"w_tcm":[1,2,1,2,3,3,2,0,3,3,2,1,7,2,14,17,15,12,15,8,4,6,5,4,2,2,0,3,3,1,2,4,2,1,5,3,0,8,2,2,2,1,2,1,1,1,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,1,1,1,2,2,3,1,2,3,2,5,3,3,1]},{"district":"Hòa Vang","ward":"Xã Hòa Vang","pop":25492,"sxh_w":13,"sxh_cum":121,"sxh_4w":45,"sxh_rate":474.66,"tcm_w":0,"tcm_cum":50,"tcm_rate":196.14,"odn_w":1,"odn_cum":13,"total_cum":171,"w_sxh":[0,1,1,0,0,0,1,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,2,0,1,3,3,3,1,8,6,7,5,4,4,4,6,3,4,5,10,14,8,13,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,1,5,3,3,5,1,3,1,2,2,1,0,0,1,0,0,2,4,1,2,0,2,0,1,2,0,1,3,0,2,0,0,1,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,1,0,1,1,1,0,0,0,0,1,1,1,2,1,1,0]},{"district":"Hòa Vang","ward":"Xã Bà Nà","pop":21577,"sxh_w":9,"sxh_cum":95,"sxh_4w":37,"sxh_rate":440.28,"tcm_w":0,"tcm_cum":55,"tcm_rate":254.9,"odn_w":1,"odn_cum":9,"total_cum":150,"w_sxh":[1,0,1,2,0,0,0,0,0,1,0,2,1,2,0,1,0,1,0,1,1,0,0,1,1,0,0,0,2,1,2,0,2,2,1,1,2,0,1,5,6,7,1,3,6,3,14,11,9,0],"w_tcm":[0,2,0,0,0,0,0,0,0,0,0,0,1,2,1,3,3,2,2,2,3,4,1,0,1,2,2,2,0,1,3,0,3,1,0,0,1,0,2,1,1,3,0,2,1,0,2,1,0,0],"w_odn":[0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,1,0,0,0,1,0,0,2,1,0]},{"district":"Hòa Vang","ward":"Xã Hòa Tiến","pop":38721,"sxh_w":16,"sxh_cum":203,"sxh_4w":69,"sxh_rate":524.26,"tcm_w":0,"tcm_cum":63,"tcm_rate":162.7,"odn_w":1,"odn_cum":31,"total_cum":266,"w_sxh":[0,1,1,1,0,0,1,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0,1,1,1,0,2,1,3,6,5,11,8,3,3,9,14,15,13,7,13,8,19,16,18,16,0],"w_tcm":[1,0,0,1,0,0,0,0,0,0,0,1,1,2,6,5,5,3,5,2,3,3,0,1,3,0,0,2,2,2,1,0,2,1,0,0,0,0,1,2,2,1,0,1,1,3,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,1,1,3,0,0,3,1,2,1,2,2,2,6,2,2,1,1]},{"district":"Núi Thành","ward":"Xã Núi Thành","pop":59512,"sxh_w":28,"sxh_cum":137,"sxh_4w":62,"sxh_rate":230.21,"tcm_w":0,"tcm_cum":73,"tcm_rate":122.66,"odn_w":3,"odn_cum":7,"total_cum":210,"w_sxh":[0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,2,3,2,5,3,1,1,1,3,0,0,1,5,6,0,11,3,13,10,9,16,9,28,0],"w_tcm":[1,0,0,0,0,0,0,0,0,0,0,1,0,0,5,4,1,2,1,1,3,7,0,3,2,2,0,0,0,4,1,1,3,4,0,0,0,2,5,4,0,6,2,4,4,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,0,1,0,3,0]},{"district":"Núi Thành","ward":"Xã Tam Mỹ","pop":15440,"sxh_w":2,"sxh_cum":22,"sxh_4w":8,"sxh_rate":142.49,"tcm_w":1,"tcm_cum":15,"tcm_rate":97.15,"odn_w":0,"odn_cum":0,"total_cum":37,"w_sxh":[0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,1,1,1,0,0,0,0,0,0,0,0,3,1,2,1,2,4,0,2,0],"w_tcm":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,1,0,0,1,2,2,0,0,2,0,1,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Núi Thành","ward":"Xã Tam Anh","pop":25798,"sxh_w":8,"sxh_cum":62,"sxh_4w":26,"sxh_rate":240.33,"tcm_w":1,"tcm_cum":68,"tcm_rate":263.59,"odn_w":0,"odn_cum":3,"total_cum":130,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,2,2,0,0,1,1,0,0,5,0,0,1,3,0,0,1,1,0,0,0,2,3,1,3,2,0,2,4,3,9,6,8,0],"w_tcm":[0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,1,2,4,2,4,4,2,4,1,1,4,5,1,6,3,2,9,4,0,0,0,0,3,0,0,0,0,2,0,1,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0]},{"district":"Núi Thành","ward":"Xã Đức Phú","pop":8266,"sxh_w":0,"sxh_cum":4,"sxh_4w":1,"sxh_rate":48.39,"tcm_w":0,"tcm_cum":10,"tcm_rate":120.98,"odn_w":0,"odn_cum":0,"total_cum":14,"w_sxh":[0,1,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,1,1,0,2,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Núi Thành","ward":"Xã Tam Xuân","pop":36690,"sxh_w":28,"sxh_cum":72,"sxh_4w":44,"sxh_rate":196.24,"tcm_w":2,"tcm_cum":117,"tcm_rate":318.89,"odn_w":1,"odn_cum":3,"total_cum":189,"w_sxh":[0,3,2,0,0,1,0,0,0,0,2,0,0,1,1,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,1,4,3,2,5,5,6,5,28,0],"w_tcm":[0,0,1,0,0,0,0,0,2,3,0,2,1,1,2,1,2,8,2,8,10,12,5,5,3,4,6,5,4,4,2,7,4,5,2,0,0,0,0,0,0,1,1,2,0,0,0,0,2,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,3]},{"district":"Núi Thành","ward":"Xã Tam Hải","pop":6994,"sxh_w":1,"sxh_cum":10,"sxh_4w":3,"sxh_rate":142.98,"tcm_w":0,"tcm_cum":2,"tcm_rate":28.6,"odn_w":0,"odn_cum":0,"total_cum":12,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,2,0,0,0,0,1,2,1,0,1,1,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Tam Kỳ","ward":"Phường Tam Kỳ","pop":32650,"sxh_w":2,"sxh_cum":42,"sxh_4w":14,"sxh_rate":128.64,"tcm_w":0,"tcm_cum":89,"tcm_rate":272.59,"odn_w":0,"odn_cum":6,"total_cum":131,"w_sxh":[0,0,2,1,1,2,1,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,1,0,0,1,1,0,1,2,0,0,2,0,3,0,0,1,1,1,0,1,2,0,1,3,4,5,2,0],"w_tcm":[1,0,0,0,1,0,0,0,1,0,1,2,3,0,3,0,0,0,3,1,2,9,1,3,11,8,5,3,10,6,1,1,2,3,1,0,2,2,0,0,1,0,0,1,0,1,0,0,0,0],"w_odn":[0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,1,0,0,0,0,2,0,0,0]},{"district":"Tam Kỳ","ward":"Phường Quảng Phú","pop":38855,"sxh_w":11,"sxh_cum":71,"sxh_4w":39,"sxh_rate":182.73,"tcm_w":0,"tcm_cum":63,"tcm_rate":162.14,"odn_w":0,"odn_cum":3,"total_cum":134,"w_sxh":[1,0,0,0,0,2,0,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,2,0,1,2,2,2,1,3,1,0,2,0,2,5,4,12,12,11,0],"w_tcm":[0,0,1,1,0,0,0,0,0,0,1,0,1,0,0,0,3,2,4,3,5,5,1,0,0,0,1,2,2,3,7,2,6,3,1,0,2,3,1,2,0,0,0,0,1,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0]},{"district":"Tam Kỳ","ward":"Phường Hương Trà","pop":31067,"sxh_w":14,"sxh_cum":51,"sxh_4w":33,"sxh_rate":164.16,"tcm_w":0,"tcm_cum":56,"tcm_rate":180.26,"odn_w":3,"odn_cum":5,"total_cum":107,"w_sxh":[0,0,0,0,0,1,1,0,0,1,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,1,0,1,0,2,3,3,3,7,9,14,0],"w_tcm":[0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,3,4,1,1,2,2,3,2,0,12,1,2,3,7,3,2,2,0,1,0,0,0,0,0,0,0,0,0,1,0,0,2,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,3,0]},{"district":"Tam Kỳ","ward":"Phường Bàn Thạch","pop":24490,"sxh_w":35,"sxh_cum":190,"sxh_4w":115,"sxh_rate":775.83,"tcm_w":0,"tcm_cum":97,"tcm_rate":396.08,"odn_w":1,"odn_cum":5,"total_cum":287,"w_sxh":[0,2,0,1,0,0,0,0,1,0,1,0,0,0,1,0,0,0,1,0,0,0,0,3,1,0,2,0,0,0,0,0,2,3,2,2,1,2,1,4,3,8,6,11,17,21,34,25,35,0],"w_tcm":[0,1,0,0,0,0,0,0,4,3,0,1,0,0,2,1,3,3,6,5,4,8,4,3,5,8,2,4,4,3,5,3,3,4,0,2,0,0,1,1,0,1,0,0,2,0,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,1,0,0,0,1,0,1,0]},{"district":"Phú Ninh","ward":"Xã Tây Hồ","pop":28893,"sxh_w":8,"sxh_cum":107,"sxh_4w":48,"sxh_rate":370.33,"tcm_w":0,"tcm_cum":83,"tcm_rate":287.27,"odn_w":0,"odn_cum":3,"total_cum":190,"w_sxh":[0,1,2,0,1,1,1,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,1,0,0,2,0,1,3,8,2,6,1,10,4,8,3,11,14,15,8,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,3,1,2,4,3,2,3,1,3,5,5,0,0,1,4,7,3,3,3,1,3,9,10,0,0,1,0,1,1,1,3,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,1,0,0,0]},{"district":"Phú Ninh","ward":"Xã Chiên Đàn","pop":28119,"sxh_w":11,"sxh_cum":147,"sxh_4w":63,"sxh_rate":522.78,"tcm_w":0,"tcm_cum":81,"tcm_rate":288.06,"odn_w":0,"odn_cum":4,"total_cum":228,"w_sxh":[0,1,0,0,0,0,0,0,0,0,0,1,0,0,2,0,0,0,0,0,0,0,1,0,1,0,0,0,0,1,2,0,1,0,0,0,0,0,0,2,4,8,10,40,10,22,20,10,11,0],"w_tcm":[0,0,0,0,0,0,0,0,0,1,0,0,0,0,8,2,2,3,0,0,0,0,4,0,9,0,5,6,7,3,6,3,2,4,2,3,0,2,1,0,6,0,0,1,0,0,0,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,1,0,0]},{"district":"Phú Ninh","ward":"Xã Phú Ninh","pop":23097,"sxh_w":4,"sxh_cum":32,"sxh_4w":16,"sxh_rate":138.55,"tcm_w":1,"tcm_cum":39,"tcm_rate":168.85,"odn_w":1,"odn_cum":1,"total_cum":71,"w_sxh":[0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,2,2,2,2,4,2,5,5,4,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,0,0,2,0,0,1,0,1,1,3,3,0,2,2,2,0,7,0,1,1,1,1,0,2,0,1,3,1,0,0,0,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0]},{"district":"Tiên Phước","ward":"Xã Lãnh Ngọc","pop":12153,"sxh_w":0,"sxh_cum":11,"sxh_4w":0,"sxh_rate":90.51,"tcm_w":0,"tcm_cum":24,"tcm_rate":197.48,"odn_w":0,"odn_cum":0,"total_cum":35,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,3,1,1,1,0,0,0,0,0,0,1],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,1,0,1,0,2,2,1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,1,0,1,5,3,0,1,1,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Tiên Phước","ward":"Xã Tiên Phước","pop":22672,"sxh_w":5,"sxh_cum":31,"sxh_4w":14,"sxh_rate":136.73,"tcm_w":1,"tcm_cum":60,"tcm_rate":264.64,"odn_w":1,"odn_cum":2,"total_cum":91,"w_sxh":[0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,1,3,0,1,2,3,0,1,3,3,3,5,0],"w_tcm":[0,0,0,0,1,0,0,0,0,0,0,0,1,1,8,4,4,1,0,2,0,4,1,0,0,3,2,1,2,0,0,2,5,5,0,0,0,0,2,2,1,0,3,1,2,1,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0]},{"district":"Tiên Phước","ward":"Xã Thạnh Bình","pop":19765,"sxh_w":4,"sxh_cum":43,"sxh_4w":14,"sxh_rate":217.56,"tcm_w":0,"tcm_cum":86,"tcm_rate":435.11,"odn_w":0,"odn_cum":2,"total_cum":129,"w_sxh":[0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,6,3,3,2,2,1,4,2,1,0,6,4,4,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,2,0,2,1,5,8,8,1,2,0,4,3,5,3,2,2,3,5,2,1,1,0,1,2,2,2,5,3,3,2,2,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0]},{"district":"Tiên Phước","ward":"Xã Sơn Cẩm Hà","pop":13784,"sxh_w":0,"sxh_cum":20,"sxh_4w":11,"sxh_rate":145.1,"tcm_w":0,"tcm_cum":15,"tcm_rate":108.82,"odn_w":0,"odn_cum":1,"total_cum":35,"w_sxh":[1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,1,0,0,3,0,1,0,0,0,5,2,4,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,1,3,2,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,2,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0]},{"district":"Bắc Trà My","ward":"Xã Trà Liên","pop":5779,"sxh_w":0,"sxh_cum":5,"sxh_4w":1,"sxh_rate":86.52,"tcm_w":0,"tcm_cum":10,"tcm_rate":173.04,"odn_w":0,"odn_cum":0,"total_cum":15,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1,1,0,0,0,0,1,0,0],"w_tcm":[0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,0,0,1,0,0,0,0,0,0,2,0,0,0,0,0,0,0,3,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Bắc Trà My","ward":"Xã Trà Giáp","pop":5305,"sxh_w":0,"sxh_cum":2,"sxh_4w":1,"sxh_rate":37.7,"tcm_w":0,"tcm_cum":9,"tcm_rate":169.65,"odn_w":0,"odn_cum":0,"total_cum":11,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,3,0,2,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Bắc Trà My","ward":"Xã Trà Tân","pop":5472,"sxh_w":0,"sxh_cum":5,"sxh_4w":0,"sxh_rate":91.37,"tcm_w":0,"tcm_cum":8,"tcm_rate":146.2,"odn_w":0,"odn_cum":0,"total_cum":13,"w_sxh":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,3,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,4,2,0,1,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Bắc Trà My","ward":"Xã Trà Đốc","pop":9246,"sxh_w":0,"sxh_cum":8,"sxh_4w":2,"sxh_rate":86.52,"tcm_w":0,"tcm_cum":14,"tcm_rate":151.42,"odn_w":0,"odn_cum":0,"total_cum":22,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,2,1,0,0,0,2,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,1,2,1,2,1,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Bắc Trà My","ward":"Xã Trà My","pop":17269,"sxh_w":4,"sxh_cum":19,"sxh_4w":7,"sxh_rate":110.02,"tcm_w":2,"tcm_cum":31,"tcm_rate":179.51,"odn_w":0,"odn_cum":2,"total_cum":50,"w_sxh":[0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,1,5,0,1,0,0,0,0,0,3,4,0],"w_tcm":[0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,2,1,0,2,1,2,0,2,2,0,0,2,4,0,0,0,1,0,1,0,1,0,0,0,0,1,0,0,0,1,3,1,2,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Trà My","ward":"Xã Nam Trà My","pop":7976,"sxh_w":0,"sxh_cum":6,"sxh_4w":3,"sxh_rate":75.23,"tcm_w":0,"tcm_cum":6,"tcm_rate":75.23,"odn_w":0,"odn_cum":0,"total_cum":12,"w_sxh":[0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,1,1,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Trà My","ward":"Xã Trà Tập","pop":7420,"sxh_w":0,"sxh_cum":3,"sxh_4w":2,"sxh_rate":40.43,"tcm_w":0,"tcm_cum":4,"tcm_rate":53.91,"odn_w":0,"odn_cum":0,"total_cum":7,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,1,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Trà My","ward":"Xã Trà Vân","pop":4648,"sxh_w":0,"sxh_cum":1,"sxh_4w":0,"sxh_rate":21.51,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":1,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Trà My","ward":"Xã Trà Linh","pop":6697,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":0,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Trà My","ward":"Xã Trà Leng","pop":5950,"sxh_w":0,"sxh_cum":11,"sxh_4w":0,"sxh_rate":184.87,"tcm_w":0,"tcm_cum":3,"tcm_rate":50.42,"odn_w":0,"odn_cum":0,"total_cum":14,"w_sxh":[0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,1,0,2,1,0,0,1,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Thăng Bình","ward":"Xã Thăng Bình","pop":47142,"sxh_w":69,"sxh_cum":641,"sxh_4w":348,"sxh_rate":1359.72,"tcm_w":0,"tcm_cum":60,"tcm_rate":127.28,"odn_w":5,"odn_cum":31,"total_cum":701,"w_sxh":[6,3,2,3,5,2,2,0,1,1,3,1,2,1,0,0,3,0,1,1,0,0,0,1,3,0,1,1,2,3,12,13,7,6,12,14,13,12,5,9,15,19,29,22,57,90,83,106,69,0],"w_tcm":[0,1,0,1,0,0,0,0,1,1,0,0,0,2,1,1,2,0,4,3,6,3,0,7,2,0,4,2,1,0,2,2,0,4,0,1,3,1,0,0,2,1,0,0,0,0,1,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,1,1,0,1,0,0,2,1,2,3,0,6,2,2,3,5,0]},{"district":"Thăng Bình","ward":"Xã Thăng An","pop":42206,"sxh_w":41,"sxh_cum":249,"sxh_4w":167,"sxh_rate":589.96,"tcm_w":1,"tcm_cum":92,"tcm_rate":217.98,"odn_w":1,"odn_cum":6,"total_cum":341,"w_sxh":[4,6,3,1,1,2,1,0,0,0,0,0,0,1,0,0,0,0,1,2,2,1,0,3,4,0,2,0,0,1,1,1,0,1,0,1,2,0,1,0,3,2,5,6,24,29,48,49,41,0],"w_tcm":[0,1,0,0,0,1,0,0,1,1,0,1,0,1,8,8,5,0,6,5,6,5,0,9,7,0,6,5,0,0,0,1,3,0,1,0,0,2,0,0,1,1,0,0,3,2,1,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,0,2,0,1,0]},{"district":"Thăng Bình","ward":"Xã Thăng Trường","pop":22202,"sxh_w":37,"sxh_cum":158,"sxh_4w":122,"sxh_rate":711.65,"tcm_w":0,"tcm_cum":64,"tcm_rate":288.26,"odn_w":2,"odn_cum":11,"total_cum":222,"w_sxh":[0,0,0,1,1,2,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,2,0,0,0,0,1,0,1,0,0,0,0,0,0,3,0,2,3,9,4,1,3,17,26,42,37,0],"w_tcm":[0,0,0,0,0,1,1,0,1,2,3,4,0,1,1,2,2,0,3,6,3,5,0,2,0,0,5,4,1,2,0,3,1,1,1,0,1,0,0,0,1,0,1,4,1,0,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,2,1,0,0,3,2,0,2,1]},{"district":"Thăng Bình","ward":"Xã Thăng Điền","pop":34950,"sxh_w":85,"sxh_cum":182,"sxh_4w":133,"sxh_rate":520.74,"tcm_w":1,"tcm_cum":83,"tcm_rate":237.48,"odn_w":3,"odn_cum":10,"total_cum":265,"w_sxh":[3,4,1,2,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,2,1,0,2,0,0,0,1,1,1,1,0,0,2,1,2,0,4,1,3,5,10,23,25,0,85,0],"w_tcm":[1,0,0,0,0,1,0,0,2,1,2,1,0,2,4,3,2,0,2,5,7,3,0,7,2,0,7,2,1,1,3,3,2,6,6,1,0,2,0,0,1,0,1,0,1,0,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,3,0,2,0,3,0]},{"district":"Thăng Bình","ward":"Xã Thăng Phú","pop":12618,"sxh_w":14,"sxh_cum":89,"sxh_4w":46,"sxh_rate":705.34,"tcm_w":0,"tcm_cum":24,"tcm_rate":190.2,"odn_w":0,"odn_cum":7,"total_cum":113,"w_sxh":[0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,1,2,4,1,1,2,2,1,1,2,4,18,7,11,14,14,0],"w_tcm":[0,1,0,0,0,0,0,0,1,0,0,0,0,1,0,1,0,0,0,3,2,1,0,2,0,0,1,2,0,0,0,2,1,1,1,1,0,1,1,0,0,0,0,1,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,1,1,1,2,0,0]},{"district":"Thăng Bình","ward":"Xã Đồng Dương","pop":19248,"sxh_w":7,"sxh_cum":121,"sxh_4w":23,"sxh_rate":628.64,"tcm_w":0,"tcm_cum":30,"tcm_rate":155.86,"odn_w":0,"odn_cum":3,"total_cum":151,"w_sxh":[1,0,0,2,3,0,1,0,6,0,0,1,3,1,0,2,1,0,3,1,1,0,0,5,3,0,3,0,4,5,7,7,5,7,5,7,5,0,1,2,1,2,0,2,1,3,3,10,7,0],"w_tcm":[0,0,0,1,0,0,2,0,0,0,1,1,1,0,0,2,1,0,0,2,2,1,0,2,1,0,3,2,0,0,1,1,1,1,0,0,0,0,0,1,0,1,1,0,1,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]},{"district":"Quế Sơn","ward":"Xã Quế Sơn Trung","pop":26246,"sxh_w":6,"sxh_cum":57,"sxh_4w":33,"sxh_rate":217.18,"tcm_w":0,"tcm_cum":21,"tcm_rate":80.01,"odn_w":3,"odn_cum":6,"total_cum":78,"w_sxh":[0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,2,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,3,1,1,0,5,7,8,10,9,6,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,2,1,2,2,0,2,1,1,0,0,0,0,0,0,1,0,0,0,0,1,2,3,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,2,0,3,0]},{"district":"Quế Sơn","ward":"Xã Quế Sơn","pop":26389,"sxh_w":8,"sxh_cum":51,"sxh_4w":15,"sxh_rate":193.26,"tcm_w":0,"tcm_cum":19,"tcm_rate":72.0,"odn_w":0,"odn_cum":3,"total_cum":70,"w_sxh":[0,0,0,0,0,0,0,0,1,0,0,0,1,1,0,2,0,0,0,0,0,0,0,0,0,2,0,1,0,0,0,3,0,4,0,2,1,1,0,4,1,4,4,2,2,1,4,2,8,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,1,0,1,0,0,0,0,0,2,0,1,1,2,0,0,0,1,0,1,1,1,0,4,1,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0]},{"district":"Quế Sơn","ward":"Xã Xuân Phú","pop":30912,"sxh_w":56,"sxh_cum":396,"sxh_4w":203,"sxh_rate":1281.06,"tcm_w":1,"tcm_cum":26,"tcm_rate":84.11,"odn_w":0,"odn_cum":17,"total_cum":422,"w_sxh":[0,0,0,1,0,1,0,0,0,0,0,1,0,0,0,0,1,0,0,1,2,0,0,2,0,5,0,1,2,2,2,0,2,1,4,0,11,9,14,13,11,19,25,34,29,36,62,49,56,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,1,1,2,1,0,0,0,0,2,0,0,0,2,6,2,0,0,0,0,0,0,1,1,0,0,2,0,1,0,0,2,0,0,1,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,1,2,0,0,2,1,0,2,1,3,2,0,0]},{"district":"Nông Sơn","ward":"Xã Nông Sơn","pop":17069,"sxh_w":16,"sxh_cum":45,"sxh_4w":33,"sxh_rate":263.64,"tcm_w":0,"tcm_cum":16,"tcm_rate":93.74,"odn_w":1,"odn_cum":3,"total_cum":61,"w_sxh":[0,0,0,1,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,3,0,0,4,2,6,9,16,0],"w_tcm":[0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,5,1,0,0,1,0,0,4,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,0]},{"district":"Nông Sơn","ward":"Xã Quế Phước","pop":10332,"sxh_w":1,"sxh_cum":5,"sxh_4w":2,"sxh_rate":48.39,"tcm_w":2,"tcm_cum":25,"tcm_rate":241.97,"odn_w":0,"odn_cum":0,"total_cum":30,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1,0,1,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,3,8,2,0,0,0,0,0,0,3,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,4,0,2,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Duy Xuyên","ward":"Xã Duy Nghĩa","pop":26533,"sxh_w":17,"sxh_cum":130,"sxh_4w":42,"sxh_rate":489.96,"tcm_w":0,"tcm_cum":33,"tcm_rate":124.37,"odn_w":1,"odn_cum":10,"total_cum":163,"w_sxh":[0,0,1,0,0,0,0,0,0,2,0,1,0,0,0,0,3,0,0,0,1,0,0,0,0,0,0,1,0,4,0,0,0,0,0,0,2,3,3,4,8,22,0,9,24,4,21,0,17,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,3,2,0,0,2,0,2,0,0,0,0,0,0,2,4,2,2,0,0,2,1,0,1,2,2,1,1,0,3,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,1,1,2,0,0,1,0,1,1,1,0]},{"district":"Duy Xuyên","ward":"Xã Nam Phước","pop":48325,"sxh_w":17,"sxh_cum":143,"sxh_4w":53,"sxh_rate":295.91,"tcm_w":0,"tcm_cum":47,"tcm_rate":97.26,"odn_w":0,"odn_cum":9,"total_cum":190,"w_sxh":[0,1,0,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,5,3,5,5,7,8,8,7,9,8,5,14,17,11,8,17,0],"w_tcm":[0,2,0,0,0,0,0,0,0,1,2,0,2,0,3,1,2,2,1,2,1,2,0,2,5,0,0,3,0,2,1,0,0,2,0,0,2,0,3,0,0,1,3,0,0,0,1,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,2,1,0,0,1,0,2,0,1,0,0,0]},{"district":"Duy Xuyên","ward":"Xã Duy Xuyên","pop":26630,"sxh_w":0,"sxh_cum":316,"sxh_4w":116,"sxh_rate":1186.63,"tcm_w":0,"tcm_cum":14,"tcm_rate":52.57,"odn_w":0,"odn_cum":18,"total_cum":330,"w_sxh":[0,0,0,0,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,6,6,7,14,11,12,7,22,24,27,20,40,37,22,57,0,0],"w_tcm":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,2,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,1,1,0,0,1,2,0,1,0,0,0,1,0,0,0,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1,0,0,1,5,2,3,3,1,0,0,0,0]},{"district":"Duy Xuyên","ward":"Xã Thu Bồn","pop":29780,"sxh_w":23,"sxh_cum":195,"sxh_4w":86,"sxh_rate":654.8,"tcm_w":1,"tcm_cum":35,"tcm_rate":117.53,"odn_w":2,"odn_cum":4,"total_cum":230,"w_sxh":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,2,3,2,0,2,2,7,0,2,7,0,8,7,1,0,2,3,1,3,0,5,6,4,3,5,1,6,9,7,10,22,20,21,23,0],"w_tcm":[0,1,0,0,0,0,0,0,0,1,0,0,1,1,1,1,2,1,0,2,0,1,0,1,1,0,3,3,0,0,1,1,3,0,0,2,2,0,0,0,0,2,0,0,0,0,0,3,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,2,0]},{"district":"Điện Bàn","ward":"Phường Điện Bàn","pop":36875,"sxh_w":43,"sxh_cum":317,"sxh_4w":165,"sxh_rate":859.66,"tcm_w":2,"tcm_cum":81,"tcm_rate":219.66,"odn_w":1,"odn_cum":13,"total_cum":398,"w_sxh":[0,1,4,0,1,1,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,1,0,2,5,2,7,1,9,7,5,13,12,22,5,25,26,49,40,33,43,0],"w_tcm":[2,0,1,0,0,0,0,0,0,0,1,0,1,1,6,6,2,1,4,8,12,1,0,0,3,2,1,4,4,2,2,0,2,3,0,1,0,2,0,0,1,0,1,1,1,0,1,2,2,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,2,1,1,0,2,1,1,1,1,1,1]},{"district":"Điện Bàn","ward":"Phường Điện Bàn Đông","pop":74167,"sxh_w":0,"sxh_cum":681,"sxh_4w":364,"sxh_rate":918.2,"tcm_w":0,"tcm_cum":180,"tcm_rate":242.7,"odn_w":0,"odn_cum":22,"total_cum":861,"w_sxh":[2,1,2,1,1,0,0,0,0,1,0,0,1,2,0,0,3,1,0,0,1,0,1,0,1,2,5,1,3,1,1,4,4,0,0,10,26,17,10,29,19,23,35,37,72,89,149,126,0,0],"w_tcm":[2,1,1,0,5,0,0,0,0,4,3,7,5,8,11,6,13,8,15,8,16,0,5,0,2,8,4,6,4,6,7,1,4,0,0,0,5,2,1,0,0,0,6,0,4,2,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,1,0,0,0,2,3,0,0,3,0,1,5,3,0,2,0,0,0,0]},{"district":"Điện Bàn","ward":"Phường An Thắng","pop":31290,"sxh_w":48,"sxh_cum":257,"sxh_4w":149,"sxh_rate":821.35,"tcm_w":1,"tcm_cum":68,"tcm_rate":217.32,"odn_w":0,"odn_cum":4,"total_cum":325,"w_sxh":[0,0,1,1,1,1,1,0,2,0,0,0,0,0,0,1,0,0,1,0,0,1,0,1,0,0,0,1,0,1,3,2,5,3,2,1,5,5,3,3,3,5,12,20,23,37,30,34,48,0],"w_tcm":[0,1,0,0,0,0,1,0,0,0,0,0,2,2,3,5,3,4,1,3,5,1,4,3,1,0,4,3,3,3,1,1,1,0,2,0,1,0,1,1,0,1,2,2,2,0,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,1,0,0,1,0,0,0,0]},{"district":"Điện Bàn","ward":"Phường Điện Bàn Bắc","pop":29285,"sxh_w":65,"sxh_cum":593,"sxh_4w":270,"sxh_rate":2024.93,"tcm_w":1,"tcm_cum":84,"tcm_rate":286.84,"odn_w":2,"odn_cum":27,"total_cum":677,"w_sxh":[2,0,2,2,0,2,0,0,0,0,1,0,0,0,1,0,1,0,2,2,1,0,0,7,3,1,0,2,1,1,5,5,7,6,8,13,27,16,16,36,21,31,24,37,40,65,54,86,65,45],"w_tcm":[1,1,0,3,0,1,1,0,0,0,0,3,3,3,7,6,5,2,2,6,3,0,9,2,3,0,0,3,2,2,2,1,1,1,2,0,0,0,0,1,0,0,3,2,0,1,1,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,3,0,5,2,0,2,2,2,3,1,3,1,2,0]},{"district":"Điện Bàn","ward":"Xã Điện Bàn Tây","pop":44473,"sxh_w":31,"sxh_cum":315,"sxh_4w":126,"sxh_rate":708.29,"tcm_w":0,"tcm_cum":60,"tcm_rate":134.91,"odn_w":1,"odn_cum":8,"total_cum":375,"w_sxh":[0,2,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,0,0,1,2,12,2,4,7,1,5,12,5,12,13,6,9,7,17,22,21,25,38,35,22,31,0],"w_tcm":[0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,2,4,1,2,0,1,5,2,4,1,0,1,2,6,1,3,3,3,1,1,0,0,2,0,2,0,1,2,1,1,5,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,1,0,1,0,0,0,0,2,0,1,0,0,0,1,0]},{"district":"Điện Bàn","ward":"Xã Gò Nổi","pop":24902,"sxh_w":14,"sxh_cum":72,"sxh_4w":46,"sxh_rate":289.13,"tcm_w":0,"tcm_cum":32,"tcm_rate":128.5,"odn_w":0,"odn_cum":0,"total_cum":104,"w_sxh":[0,3,0,2,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,1,0,1,0,1,2,0,2,2,5,2,4,14,14,14,18],"w_tcm":[0,0,0,0,1,0,2,0,1,0,0,0,1,0,1,0,0,1,0,0,0,0,5,4,0,0,0,0,0,0,6,2,1,1,1,0,1,1,1,1,0,0,0,0,0,1,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Hội An","ward":"Phường Hội An","pop":31364,"sxh_w":35,"sxh_cum":233,"sxh_4w":140,"sxh_rate":742.89,"tcm_w":2,"tcm_cum":45,"tcm_rate":143.48,"odn_w":0,"odn_cum":14,"total_cum":278,"w_sxh":[0,0,2,0,0,1,2,0,0,0,0,2,2,0,0,0,1,1,0,1,0,0,0,0,0,0,0,0,0,1,1,1,0,1,0,3,3,4,4,4,7,5,11,19,17,26,44,35,35,0],"w_tcm":[1,0,1,0,0,0,0,0,0,0,1,2,1,1,2,3,1,0,0,2,1,1,2,1,0,0,2,0,1,2,1,2,2,3,3,0,0,2,2,0,1,0,1,0,1,0,0,0,2,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,1,2,3,1,2,2,1,0,0]},{"district":"Hội An","ward":"Phường Hội An Đông","pop":29160,"sxh_w":16,"sxh_cum":162,"sxh_4w":102,"sxh_rate":555.56,"tcm_w":0,"tcm_cum":59,"tcm_rate":202.33,"odn_w":0,"odn_cum":6,"total_cum":221,"w_sxh":[0,0,2,1,2,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,2,0,0,0,0,1,0,0,0,0,0,0,0,1,1,6,8,7,10,16,25,37,24,16,0],"w_tcm":[0,0,0,1,1,0,0,0,1,0,4,1,0,3,2,8,1,1,2,0,1,1,2,2,0,3,1,1,1,0,5,3,2,1,1,0,0,0,0,2,2,0,1,1,3,0,1,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,2,2,0,0,0]},{"district":"Hội An","ward":"Phường Hội An Tây","pop":40955,"sxh_w":43,"sxh_cum":451,"sxh_4w":249,"sxh_rate":1101.21,"tcm_w":1,"tcm_cum":79,"tcm_rate":192.89,"odn_w":1,"odn_cum":12,"total_cum":530,"w_sxh":[0,4,4,1,1,2,0,0,2,0,0,2,0,1,0,0,1,0,0,0,1,1,1,1,2,0,1,1,1,4,4,3,0,1,3,0,2,3,7,12,13,24,27,31,41,74,42,90,43,0],"w_tcm":[0,1,0,0,0,0,2,0,1,0,1,0,4,9,5,4,6,4,2,2,4,2,2,0,5,0,2,4,4,1,0,1,2,0,1,0,2,2,2,0,1,1,0,1,0,0,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,2,1,1,0,0,0,4,1,0,1,0]},{"district":"Hội An","ward":"Xã Tân Hiệp","pop":1976,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":3,"tcm_rate":151.82,"odn_w":0,"odn_cum":0,"total_cum":3,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Đại Lộc","ward":"Xã Đại Lộc","pop":53650,"sxh_w":40,"sxh_cum":261,"sxh_4w":145,"sxh_rate":486.49,"tcm_w":1,"tcm_cum":44,"tcm_rate":82.01,"odn_w":2,"odn_cum":19,"total_cum":305,"w_sxh":[3,0,0,0,0,1,0,0,0,0,0,0,0,2,0,0,0,0,0,1,1,0,0,0,0,0,1,1,2,0,0,0,1,5,10,2,11,4,3,3,9,8,15,15,18,38,29,38,40,0],"w_tcm":[0,0,0,0,1,0,0,0,1,2,0,0,1,1,0,2,4,2,2,0,0,0,2,0,2,3,3,1,3,3,0,2,0,0,1,0,0,1,0,0,0,3,0,0,0,2,0,1,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,0,0,0,0,0,1,2,1,2,3,0,1,3,2,0]},{"district":"Đại Lộc","ward":"Xã Hà Nha","pop":30615,"sxh_w":16,"sxh_cum":89,"sxh_4w":46,"sxh_rate":290.71,"tcm_w":0,"tcm_cum":11,"tcm_rate":35.93,"odn_w":0,"odn_cum":1,"total_cum":100,"w_sxh":[1,0,1,0,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,0,1,3,3,5,3,1,3,1,1,4,9,9,5,16,16,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,1,0,0,0,1,0,0,3,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,1,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Đại Lộc","ward":"Xã Thượng Đức","pop":17518,"sxh_w":1,"sxh_cum":26,"sxh_4w":14,"sxh_rate":148.42,"tcm_w":0,"tcm_cum":12,"tcm_rate":68.5,"odn_w":0,"odn_cum":3,"total_cum":38,"w_sxh":[0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,3,0,3,0,3,5,5,3,1,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,2,0,0,0,1,0,2,0,0,1,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,1,0,0,0,0,2,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,1,0,0,0]},{"district":"Đại Lộc","ward":"Xã Vu Gia","pop":22033,"sxh_w":5,"sxh_cum":51,"sxh_4w":24,"sxh_rate":231.47,"tcm_w":1,"tcm_cum":18,"tcm_rate":81.7,"odn_w":0,"odn_cum":3,"total_cum":69,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,1,0,0,0,1,2,3,1,3,3,1,1,3,5,3,13,3,5,0],"w_tcm":[0,0,0,0,0,1,0,0,2,0,0,0,2,3,1,0,0,0,1,1,0,0,0,0,1,1,0,0,0,0,0,1,0,2,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,2,0,0,0,0,0,0]},{"district":"Đại Lộc","ward":"Xã Phú Thuận","pop":22309,"sxh_w":13,"sxh_cum":71,"sxh_4w":37,"sxh_rate":318.26,"tcm_w":0,"tcm_cum":17,"tcm_rate":76.2,"odn_w":0,"odn_cum":2,"total_cum":88,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,3,1,3,2,3,3,1,2,0,1,2,2,3,6,7,10,7,13,4],"w_tcm":[0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,1,0,1,0,1,0,2,0,0,2,0,0,1,1,0,1,0,0,0,0,0,0,0,0,0,0,3,1,0,0,0,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0]},{"district":"Nam Giang","ward":"Xã Thạnh Mỹ","pop":8309,"sxh_w":3,"sxh_cum":55,"sxh_4w":8,"sxh_rate":661.93,"tcm_w":0,"tcm_cum":1,"tcm_rate":12.04,"odn_w":0,"odn_cum":6,"total_cum":56,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,2,2,0,1,3,7,5,5,6,2,3,1,2,2,3,2,1,2,3,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,2,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Giang","ward":"Xã Bến Giằng","pop":7716,"sxh_w":10,"sxh_cum":41,"sxh_4w":17,"sxh_rate":531.36,"tcm_w":0,"tcm_cum":2,"tcm_rate":25.92,"odn_w":0,"odn_cum":3,"total_cum":43,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,1,2,0,0,0,0,0,2,1,3,2,0,0,4,2,0,0,0,7,10,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Giang","ward":"Xã Nam Giang","pop":4816,"sxh_w":0,"sxh_cum":1,"sxh_4w":0,"sxh_rate":20.76,"tcm_w":0,"tcm_cum":2,"tcm_rate":41.53,"odn_w":0,"odn_cum":0,"total_cum":3,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Giang","ward":"Xã Đắc Pring","pop":2665,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":1,"tcm_rate":37.52,"odn_w":0,"odn_cum":0,"total_cum":1,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Giang","ward":"Xã La Dêê","pop":2343,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":7,"tcm_rate":298.76,"odn_w":0,"odn_cum":0,"total_cum":7,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,1,3,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Nam Giang","ward":"Xã La Êê","pop":2095,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":1,"tcm_rate":47.73,"odn_w":0,"odn_cum":0,"total_cum":1,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Đông Giang","ward":"Xã Sông Vàng","pop":5812,"sxh_w":0,"sxh_cum":4,"sxh_4w":4,"sxh_rate":68.82,"tcm_w":0,"tcm_cum":6,"tcm_rate":103.23,"odn_w":0,"odn_cum":0,"total_cum":10,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,2,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Đông Giang","ward":"Xã Sông Kôn","pop":7425,"sxh_w":0,"sxh_cum":1,"sxh_4w":1,"sxh_rate":13.47,"tcm_w":0,"tcm_cum":4,"tcm_rate":53.87,"odn_w":0,"odn_cum":1,"total_cum":5,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Đông Giang","ward":"Xã Đông Giang","pop":9008,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":1,"tcm_rate":11.1,"odn_w":0,"odn_cum":0,"total_cum":1,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Đông Giang","ward":"Xã Bến Hiên","pop":4151,"sxh_w":1,"sxh_cum":2,"sxh_4w":2,"sxh_rate":48.18,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":2,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Tây Giang","ward":"Xã Avương","pop":4986,"sxh_w":0,"sxh_cum":1,"sxh_4w":0,"sxh_rate":20.06,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":1,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Tây Giang","ward":"Xã Tây Giang","pop":9029,"sxh_w":0,"sxh_cum":6,"sxh_4w":0,"sxh_rate":66.45,"tcm_w":0,"tcm_cum":2,"tcm_rate":22.15,"odn_w":0,"odn_cum":0,"total_cum":8,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,2,1,1,1,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Tây Giang","ward":"Xã Hùng Sơn","pop":8124,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":0,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Hiệp Đức","ward":"Xã Hiệp Đức","pop":12751,"sxh_w":3,"sxh_cum":46,"sxh_4w":14,"sxh_rate":360.76,"tcm_w":0,"tcm_cum":6,"tcm_rate":47.06,"odn_w":0,"odn_cum":2,"total_cum":52,"w_sxh":[3,0,0,0,2,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,4,1,1,0,0,1,0,0,3,1,0,0,0,5,0,2,6,3,5,3,3,0],"w_tcm":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0]},{"district":"Hiệp Đức","ward":"Xã Việt An","pop":19660,"sxh_w":0,"sxh_cum":21,"sxh_4w":7,"sxh_rate":106.82,"tcm_w":0,"tcm_cum":9,"tcm_rate":45.78,"odn_w":0,"odn_cum":0,"total_cum":30,"w_sxh":[1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,1,1,4,1,0,1,0,1,0,0,1,2,3,2,0,1],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,1,0,0,0,0,0,0,1,3,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Hiệp Đức","ward":"Xã Phước Trà","pop":5933,"sxh_w":0,"sxh_cum":3,"sxh_4w":1,"sxh_rate":50.56,"tcm_w":0,"tcm_cum":1,"tcm_rate":16.85,"odn_w":0,"odn_cum":0,"total_cum":4,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,1,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Phước Sơn","ward":"Xã Khâm Đức","pop":9376,"sxh_w":4,"sxh_cum":187,"sxh_4w":19,"sxh_rate":1994.45,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":5,"total_cum":187,"w_sxh":[1,3,2,0,0,0,0,0,0,1,0,0,0,1,3,2,2,2,3,1,2,3,2,0,3,3,0,4,11,7,6,3,5,8,10,6,13,5,3,10,11,4,3,7,18,5,5,5,4,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,2,0,0,1,0,0]},{"district":"Phước Sơn","ward":"Xã Phước Năng","pop":6511,"sxh_w":0,"sxh_cum":8,"sxh_4w":2,"sxh_rate":122.87,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":8,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,1,2,0,0,0,0,0,1,0,0,0,0,2,0,0,0,1],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Phước Sơn","ward":"Xã Phước Chánh","pop":3916,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":0,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Phước Sơn","ward":"Xã Phước Thành","pop":4047,"sxh_w":0,"sxh_cum":0,"sxh_4w":0,"sxh_rate":0.0,"tcm_w":0,"tcm_cum":0,"tcm_rate":0.0,"odn_w":0,"odn_cum":0,"total_cum":0,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{"district":"Phước Sơn","ward":"Xã Phước Hiệp","pop":4105,"sxh_w":0,"sxh_cum":2,"sxh_4w":0,"sxh_rate":48.72,"tcm_w":0,"tcm_cum":5,"tcm_rate":121.8,"odn_w":0,"odn_cum":0,"total_cum":7,"w_sxh":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0],"w_tcm":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1,0,0,0,1,1,0,0,0,0,0],"w_odn":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}]};
   } catch (e) {
     console.warn("Không thể nạp macro fallback:", e);
   }
 }
-
 const cdcMacroService = {
   sheetId: "1lCHJzAgXeHj13K8avXetNlLKCmyCo_OHLNcPPh_bFRg",
   isSyncing: false,
@@ -1273,6 +1495,14 @@ const cdcMacroService = {
 
   getData() {
     return window.CDC_2026_MACRO_DATA || null;
+  },
+
+  async fetchGvizSheet(queryParam) {
+    const url = `https://docs.google.com/spreadsheets/d/${this.sheetId}/gviz/tq?tqx=out:json&${queryParam}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("HTTP Status: " + res.status);
+    const text = await res.text();
+    return JSON.parse(text.replace(/^[^{]*\(/, "").replace(/\);?\s*$/, ""));
   },
 
   async syncLive(isManual = false) {
@@ -1287,42 +1517,132 @@ const cdcMacroService = {
     if (statusLabel) statusLabel.innerText = "Đang kết nối cơ sở dữ liệu báo cáo CDC Đà Nẵng...";
 
     try {
-      const url = `https://docs.google.com/spreadsheets/d/${this.sheetId}/gviz/tq?tqx=out:json&sheet=Table%202026`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error("HTTP Status: " + res.status);
-      const text = await res.text();
-      const json = JSON.parse(text.replace(/^[^{]*\(/, "").replace(/\);?\s*$/, ""));
+      const [tblRes, sxhRes, odnNumRes, tcmRes] = await Promise.allSettled([
+        this.fetchGvizSheet("sheet=Table%202026"),
+        this.fetchGvizSheet("sheet=Ca%20SXH"),
+        this.fetchGvizSheet("sheet=S%E1%BB%91%20ODN%20SXH"),
+        this.fetchGvizSheet("sheet=Ca%20TCM")
+      ]);
 
-      if (json && json.table && json.table.rows && json.table.rows.length > 5) {
-        this.parseAndUpdateTable2026(json.table.rows);
+      let updatedAny = false;
+      if (tblRes.status === "fulfilled" && tblRes.value?.table?.rows?.length > 5) {
+        this.parseAndUpdateTable2026(tblRes.value.table.rows);
+        updatedAny = true;
+      }
+      if (sxhRes.status === "fulfilled" && sxhRes.value?.table?.rows?.length > 20) {
+        this.parseWardMatrixSheet(sxhRes.value.table.rows, "w_sxh");
+        updatedAny = true;
+      }
+      if (odnNumRes.status === "fulfilled" && odnNumRes.value?.table?.rows?.length > 20) {
+        this.parseWardMatrixSheet(odnNumRes.value.table.rows, "w_odn");
+        updatedAny = true;
+      }
+      if (tcmRes.status === "fulfilled" && tcmRes.value?.table?.rows?.length > 20) {
+        this.parseWardMatrixSheet(tcmRes.value.table.rows, "w_tcm");
+        updatedAny = true;
+      }
+
+      // Đồng bộ song song sheet ODN SXH cho bản đồ ổ dịch nhỏ
+      syncOdnFromGoogleSheet(false).catch(() => {});
+
+      if (updatedAny) {
+        this.recalculateMacroFromWards();
         this.lastSyncTime = new Date();
         const timeStr = this.lastSyncTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+        const kpis = window.CDC_2026_MACRO_DATA?.kpis;
+        const wkNum = window.CDC_2026_MACRO_DATA?.currentReportWeek || 49;
         if (statusLabel) {
-          const kpis = window.CDC_2026_MACRO_DATA?.kpis;
-          statusLabel.innerText = `CDC 2026: Tuần 48 (${(kpis?.totalCases2026 || 19739).toLocaleString("vi-VN")} ca) • Cập nhật lúc ${timeStr}`;
+          statusLabel.innerText = `CDC 2026: Tuần ${wkNum} (${(kpis?.totalCases2026 || 21883).toLocaleString("vi-VN")} ca • ${(kpis?.sxh?.odnTotal || 950).toLocaleString("vi-VN")} ODN SXH) • Cập nhật lúc ${timeStr}`;
         }
-        if (isManual) {
-          if (typeof showNotification === "function") {
-            showNotification("Đã cập nhật thành công số liệu dịch tễ mới nhất từ báo cáo tổng hợp!", "success");
-          }
+        if (isManual && typeof showNotification === "function") {
+          showNotification("Đã cập nhật thành công số liệu dịch tễ & Ổ dịch nhỏ SXH mới nhất!", "success");
         }
         updateGuestDashboard();
       }
     } catch (err) {
       console.warn("Lỗi cập nhật dữ liệu trực tuyến CDC:", err);
       if (statusLabel) {
-        statusLabel.innerText = "Dữ liệu CDC 2026 (Tuần 48) • Sẵn sàng chế độ lưu trữ";
+        statusLabel.innerText = "Dữ liệu CDC 2026 (Tuần 49) • Sẵn sàng chế độ lưu trữ";
       }
-      if (isManual) {
-        if (typeof showNotification === "function") {
-          showNotification("Đang sử dụng số liệu chuẩn lưu trữ từ báo cáo tổng hợp gần nhất.", "info");
-        }
+      if (isManual && typeof showNotification === "function") {
+        showNotification("Đang sử dụng số liệu chuẩn lưu trữ từ báo cáo tuần 49 gần nhất.", "info");
       }
     } finally {
       this.isSyncing = false;
       if (btnText) btnText.innerText = "Cập nhật dữ liệu mới nhất";
       if (syncIcon) syncIcon.classList.remove("fa-spin");
     }
+  },
+
+  parseWardMatrixSheet(rows, targetField) {
+    const macro = window.CDC_2026_MACRO_DATA;
+    if (!macro || !Array.isArray(macro.wards)) return;
+    const wardLookup = {};
+    macro.wards.forEach(w => { wardLookup[w.ward.toLowerCase()] = w; });
+
+    // Tìm chỉ số cột T1..T50 theo dòng tiêu đề nếu có, mặc định T1 ở cột index 2 (cột C)
+    let colIndices = null;
+    for (let idx = 0; idx < Math.min(6, rows.length); idx++) {
+      const cells = rows[idx].c || [];
+      const labels = cells.map(cell => cell && cell.v ? String(cell.v).trim().toUpperCase() : "");
+      if (labels.some(l => l === "T1") && labels.some(l => l === "T10")) {
+        colIndices = {};
+        for (let w = 1; w <= 50; w++) {
+          const found = labels.indexOf("T" + w);
+          if (found !== -1) colIndices[w - 1] = found;
+        }
+        break;
+      }
+    }
+
+    const seen = new Set();
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      const r = rows[rIdx];
+      if (!r.c) continue;
+      const col0 = r.c[0] && r.c[0].v ? String(r.c[0].v).trim().toLowerCase() : "";
+      if (col0 === "tổng số" || col0 === "tổng" || col0 === "ttyt khu vực") {
+        // Dừng ngay khi gặp dòng Tổng số kết thúc bảng tuần (tránh đọc nhầm bảng phụ bên dưới)
+        if (seen.size > 20) break;
+        continue;
+      }
+      if (!r.c[1] || !r.c[1].v) continue;
+      const wName = String(r.c[1].v).replace(/\s+/g, " ").trim().toLowerCase();
+      if (seen.has(wName)) continue;
+      const targetWard = wardLookup[wName];
+      if (!targetWard) continue;
+      seen.add(wName);
+
+      const arr = Array(50).fill(0);
+      for (let i = 0; i < 50; i++) {
+        const cPos = colIndices ? colIndices[i] : (i + 2);
+        if (cPos === undefined) continue;
+        const cell = r.c[cPos];
+        const v = (cell && typeof cell.v === "number") ? Math.round(cell.v) : 0;
+        arr[i] = v;
+      }
+      targetWard[targetField] = arr;
+    }
+  },
+
+  recalculateMacroFromWards() {
+    const macro = window.CDC_2026_MACRO_DATA;
+    if (!macro || !Array.isArray(macro.wards)) return;
+    const wk = macro.currentReportWeek || 49;
+    macro.wards.forEach(w => {
+      const ws = w.w_sxh || [];
+      const wt = w.w_tcm || [];
+      const wo = w.w_odn || [];
+      w.sxh_w = ws[wk - 1] || 0;
+      w.sxh_cum = ws.slice(0, wk).reduce((a, b) => a + (b || 0), 0);
+      w.sxh_4w = ws.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0);
+      w.sxh_rate = w.pop > 0 ? Number(((w.sxh_cum / w.pop) * 100000).toFixed(2)) : 0;
+      w.tcm_w = wt[wk - 1] || 0;
+      w.tcm_cum = wt.slice(0, wk).reduce((a, b) => a + (b || 0), 0);
+      w.tcm_rate = w.pop > 0 ? Number(((w.tcm_cum / w.pop) * 100000).toFixed(2)) : 0;
+      w.odn_w = wo[wk - 1] || 0;
+      w.odn_cum = wo.slice(0, wk).reduce((a, b) => a + (b || 0), 0);
+      w.total_cum = w.sxh_cum + w.tcm_cum;
+    });
   },
 
   parseAndUpdateTable2026(rows) {
@@ -1651,9 +1971,10 @@ window.setGuestTrendMode = function(mode) {
   const subEl = document.getElementById("guest-trend-subtitle");
 
   if (state.guestTrendMode === "week") {
+    const maxWk = (window.CDC_2026_MACRO_DATA?.weeklyTrends?.length) || 49;
     if (titleEl) titleEl.innerText = "Diễn Biến 52 Tuần Dịch Tễ Năm 2026 vs Cùng Kỳ 2025";
     if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ (52 TUẦN DỊCH TỄ)';
-    if (subEl) subEl.innerText = "Hiển thị chi tiết số ca mắc mới ghi nhận từng tuần (Tuần 1 đến Tuần 48)";
+    if (subEl) subEl.innerText = `Hiển thị chi tiết số ca mắc mới ghi nhận từng tuần (Tuần 1 đến Tuần ${maxWk})`;
   } else {
     if (titleEl) titleEl.innerText = "Tổng Hợp Ca Mắc Theo Tháng (12 Tháng Năm 2026)";
     if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-calendar-days" style="color:#0ea5e9;"></i> TỔNG HỢP THEO THÁNG (12 THÁNG NĂM 2026)';
@@ -1756,6 +2077,609 @@ function updateGuestTrendChart(mode = "week") {
   }
 }
 
+
+// ============================================================================
+// ĐỒNG BỘ & XỬ LÝ DỮ LIỆU Ổ DỊCH NHỎ SXH (SHEET ODN SXH - GID 794980720)
+// ============================================================================
+function extractCoordsFromGoogleMapUrl(urlStr) {
+  if (!urlStr) return null;
+  const clean = String(urlStr).trim();
+  const cache = window.ODN_GMAPS_COORDS_CACHE || {};
+  if (cache[clean]) {
+    return { lat: cache[clean][0], lng: cache[clean][1], coordType: "exact" };
+  }
+  const m3d = clean.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (m3d) return { lat: parseFloat(m3d[1]), lng: parseFloat(m3d[2]), coordType: "exact" };
+  const mat = clean.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (mat) return { lat: parseFloat(mat[1]), lng: parseFloat(mat[2]), coordType: "exact" };
+  const mq = clean.match(/(?:search\/|q=)(-?\d+\.\d+),[\s+]*(-?\d+\.\d+)/);
+  if (mq) return { lat: parseFloat(mq[1]), lng: parseFloat(mq[2]), coordType: "exact" };
+  return null;
+}
+
+function normalizeOdnWard(rawWard) {
+  const s = String(rawWard || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const list = window.DANANG_WARDS_LIST || [];
+  const lower = s.toLowerCase();
+  const exact = list.find(w => w.toLowerCase() === lower);
+  if (exact) return exact;
+  const stripped = lower.replace(/^(phường|xã|đặc khu|p\.|x\.)\s*/, "").trim();
+  const partial = list.find(w => w.toLowerCase().replace(/^(phường|xã|đặc khu)\s*/, "").trim() === stripped);
+  return partial || (s.charAt(0).toUpperCase() + s.slice(1));
+}
+
+function deterministicTdpLatLng(ward, tdp, idx = 0) {
+  const coordsMap = window.WARD_COORDS_MAP || {};
+  const base = coordsMap[ward] || [16.0544, 108.2022];
+  const seed = (ward + "::" + (tdp || "default")).toLowerCase();
+  let h1 = 0, h2 = 0;
+  for (let i = 0; i < seed.length; i++) {
+    h1 = ((h1 << 5) - h1 + seed.charCodeAt(i)) | 0;
+    h2 = ((h2 << 7) - h2 + seed.charCodeAt(i)) | 0;
+  }
+  const dlat = ((Math.abs(h1) % 1000) / 1000 - 0.5) * 0.012 + ((idx % 7) - 3) * 0.00025;
+  const dlng = ((Math.abs(h2) % 1000) / 1000 - 0.5) * 0.012 + (((idx * 3) % 7) - 3) * 0.00025;
+  return { lat: Number((base[0] + dlat).toFixed(6)), lng: Number((base[1] + dlng).toFixed(6)), coordType: "approx" };
+}
+
+function formatGvizCellVal(cell) {
+  if (!cell) return "";
+  if (cell.f) return String(cell.f).trim();
+  if (typeof cell.v === "string" && cell.v.startsWith("Date(")) {
+    const m = cell.v.match(/Date\((\d+),(\d+),(\d+)/);
+    if (m) return `${m[3].padStart(2, "0")}/${String(Number(m[2]) + 1).padStart(2, "0")}/${m[1]}`;
+  }
+  return cell.v !== null && cell.v !== undefined ? String(cell.v).trim() : "";
+}
+
+async function syncOdnFromGoogleSheet(isManual = false) {
+  const icon = document.getElementById("sidebar-odn-sync-icon");
+  if (icon) icon.classList.add("fa-spin");
+  try {
+    const sheetId = (window.ODN_SXH_DATA && window.ODN_SXH_DATA.sheetId) || "1lCHJzAgXeHj13K8avXetNlLKCmyCo_OHLNcPPh_bFRg";
+    const gid = (window.ODN_SXH_DATA && window.ODN_SXH_DATA.gid) || "794980720";
+    const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json&gid=${gid}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const text = await res.text();
+    const json = JSON.parse(text.replace(/^[^{]*\(/, "").replace(/\);?\s*$/, ""));
+    if (!json || !json.table || !Array.isArray(json.table.rows)) {
+      throw new Error("Không đọc được bảng ODN SXH");
+    }
+
+    const parsed = [];
+    json.table.rows.forEach((row, idx) => {
+      const c = row.c || [];
+      const wkRaw = formatGvizCellVal(c[1]);
+      const wardRaw = formatGvizCellVal(c[3]);
+      if (!wkRaw && !wardRaw) return;
+      const ward = normalizeOdnWard(wardRaw);
+      if (!ward) return;
+
+      const wkMatch = wkRaw.toUpperCase().match(/T(\d+)/);
+      const weekNum = wkMatch ? parseInt(wkMatch[1], 10) : 0;
+      const week = weekNum > 0 ? ("T" + weekNum) : wkRaw.toUpperCase();
+
+      const tdp = formatGvizCellVal(c[4]) || "Chưa ghi rõ tổ dân phố";
+      const casesRaw = c[5] ? c[5].v : 2;
+      const casesNum = (typeof casesRaw === "number" && casesRaw > 0) ? Math.round(casesRaw) : (parseInt(String(casesRaw), 10) || 2);
+      const detectDate = formatGvizCellVal(c[6]);
+      const xl1_lq = formatGvizCellVal(c[7]);
+      const xl1_hcTime = formatGvizCellVal(c[8]);
+      const xl1_hcDate = formatGvizCellVal(c[9]);
+      const xl2_lq = formatGvizCellVal(c[10]);
+      const xl2_hcTime = formatGvizCellVal(c[11]);
+      const xl2_hcDate = formatGvizCellVal(c[12]);
+
+      const rawUrl = formatGvizCellVal(c[13]);
+      const gmapUrl = (rawUrl && rawUrl.includes("http")) ? rawUrl : "";
+      const note = formatGvizCellVal(c[14]);
+
+      let status = "PENDING";
+      if (xl2_lq || xl2_hcDate) status = "DONE_2";
+      else if (xl1_lq || xl1_hcDate || xl1_hcTime) status = "DONE_1";
+
+      // Tận dụng tọa độ chính xác đã resolve từ static cache nếu khớp row tương ứng
+      let coords = extractCoordsFromGoogleMapUrl(gmapUrl);
+      if (!coords && window.ODN_SXH_DATA && Array.isArray(window.ODN_SXH_DATA.records)) {
+        const existingExact = window.ODN_SXH_DATA.records.find(ex =>
+          ex.coordType === "exact" && ex.ward === ward && ex.tdp === tdp && ex.week === week
+        );
+        if (existingExact) {
+          coords = { lat: existingExact.lat, lng: existingExact.lng, coordType: "exact" };
+        }
+      }
+      if (!coords) {
+        coords = deterministicTdpLatLng(ward, tdp, parsed.length);
+      }
+
+      parsed.push({
+        id: `ODN-${String(idx + 1).padStart(4, "0")}`,
+        month: (c[0] && typeof c[0].v === "number") ? Math.round(c[0].v) : Math.max(1, Math.min(12, Math.floor((Math.max(1, weekNum) - 1) / 4) + 1)),
+        week,
+        weekNum,
+        ttyt: formatGvizCellVal(c[2]),
+        ward,
+        tdp,
+        cases: casesNum > 0 ? casesNum : 2,
+        detectDate,
+        xl1_lq,
+        xl1_hcTime,
+        xl1_hcDate,
+        xl2_lq,
+        xl2_hcTime,
+        xl2_hcDate,
+        status,
+        gmapUrl,
+        note,
+        lat: coords.lat,
+        lng: coords.lng,
+        coordType: coords.coordType
+      });
+    });
+
+    if (parsed.length > 0) {
+      state.odnList = parsed;
+      refreshOdnWeeksList();
+      populateOdnFilters();
+      initTimeSliderRange();
+      applyOdnFilters();
+      if (isManual && typeof showNotification === "function") {
+        showNotification(`Đã đồng bộ ${parsed.length.toLocaleString("vi-VN")} Ổ dịch nhỏ SXH mới nhất từ Google Sheet!`, "success");
+      }
+    }
+  } catch (err) {
+    console.warn("Lỗi đồng bộ ODN SXH:", err);
+    if (isManual && typeof showNotification === "function") {
+      showNotification("Đang hiển thị danh sách ODN SXH lưu trữ mới nhất trong hệ thống.", "info");
+    }
+  } finally {
+    if (icon) icon.classList.remove("fa-spin");
+  }
+}
+window.syncOdnFromGoogleSheet = syncOdnFromGoogleSheet;
+
+function refreshOdnWeeksList() {
+  const wkNums = new Set();
+  (state.odnList || []).forEach(o => {
+    if (o.weekNum && o.weekNum > 0) wkNums.add(o.weekNum);
+  });
+  state.odnAllWeeks = Array.from(wkNums).sort((a, b) => a - b).map(n => "T" + n);
+}
+
+function populateOdnFilters() {
+  const wkSelect = document.getElementById("odn-filter-week");
+  const wardSelect = document.getElementById("odn-filter-ward");
+  const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+
+  if (wkSelect) {
+    const ranges = (window.CDC_2026_MACRO_DATA && window.CDC_2026_MACRO_DATA.weekRanges) || [];
+    const wkCounts = {};
+    (state.odnList || []).forEach(o => {
+      if (userScopeWard && userScopeWard !== "ALL" && o.ward !== userScopeWard) return;
+      if (o.week) wkCounts[o.week] = (wkCounts[o.week] || 0) + 1;
+    });
+    const curVal = state.odnFilterWeek || "ALL";
+    wkSelect.innerHTML = '<option value="ALL">Tất cả các tuần (Năm 2026)</option>';
+    state.odnAllWeeks.slice().reverse().forEach(wk => {
+      const n = parseInt(wk.replace("T", ""), 10);
+      const rg = ranges.find(r => r.num === n);
+      const dateTxt = (rg && rg.from && rg.to) ? ` (${rg.from.substring(0,5)} - ${rg.to.substring(0,5)})` : "";
+      const cnt = wkCounts[wk] || 0;
+      const opt = document.createElement("option");
+      opt.value = wk;
+      opt.innerText = `Tuần ${n}${dateTxt} • ${cnt} ODN`;
+      if (curVal === wk) opt.selected = true;
+      wkSelect.appendChild(opt);
+    });
+  }
+
+  if (wardSelect) {
+    const counts = {};
+    (state.odnList || []).forEach(o => {
+      if (o.ward) counts[o.ward] = (counts[o.ward] || 0) + 1;
+    });
+
+    if (userScopeWard && userScopeWard !== "ALL") {
+      wardSelect.disabled = true;
+      const cnt = counts[userScopeWard] || 0;
+      wardSelect.innerHTML = `<option value="${userScopeWard}">📍 ${userScopeWard} (${cnt} ODN)</option>`;
+      state.odnFilterWard = userScopeWard;
+    } else {
+      wardSelect.disabled = false;
+      const curWard = state.odnFilterWard || "ALL";
+      wardSelect.innerHTML = '<option value="ALL">Tất cả Xã/Phường (Toàn TP)</option>';
+      Object.entries(counts).sort((a, b) => b[1] - a[1]).forEach(([w, cnt]) => {
+        const opt = document.createElement("option");
+        opt.value = w;
+        opt.innerText = `${w} (${cnt} ODN)`;
+        if (curWard === w) opt.selected = true;
+        wardSelect.appendChild(opt);
+      });
+    }
+  }
+}
+
+function applyOdnFilters() {
+  const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+  const wk = state.odnFilterWeek || "ALL";
+  const ward = state.odnFilterWard || "ALL";
+  const st = state.odnFilterStatus || "ALL";
+  const coord = state.odnFilterCoord || "ALL";
+
+  state.filteredOdnList = (state.odnList || []).filter(o => {
+    if (userScopeWard && userScopeWard !== "ALL" && o.ward !== userScopeWard) return false;
+    if ((userScopeWard === "ALL" || !userScopeWard) && ward !== "ALL" && o.ward !== ward) return false;
+    if (wk !== "ALL" && o.week !== wk) return false;
+    if (st !== "ALL" && o.status !== st) return false;
+    if (coord !== "ALL" && o.coordType !== coord) return false;
+    return true;
+  });
+
+  // Cập nhật 4 thẻ KPI ODN trên Sidebar
+  const list = state.filteredOdnList;
+  let done2 = 0, done1 = 0, pending = 0, exactCnt = 0;
+  list.forEach(o => {
+    if (o.status === "DONE_2") done2++;
+    else if (o.status === "DONE_1") done1++;
+    else pending++;
+    if (o.coordType === "exact") exactCnt++;
+  });
+
+  const elTot = document.getElementById("odn-kpi-total");
+  const elD2 = document.getElementById("odn-kpi-done2");
+  const elD1 = document.getElementById("odn-kpi-done1");
+  const elPen = document.getElementById("odn-kpi-pending");
+  const elSub = document.getElementById("odn-kpi-sub");
+  if (elTot) elTot.innerText = list.length.toLocaleString("vi-VN");
+  if (elD2) elD2.innerText = done2.toLocaleString("vi-VN");
+  if (elD1) elD1.innerText = done1.toLocaleString("vi-VN");
+  if (elPen) elPen.innerText = pending.toLocaleString("vi-VN");
+  if (elSub) elSub.innerText = exactCnt > 0 ? `🎯 ${exactCnt} ghim Maps • TDP` : "Theo tổ dân phố";
+
+  const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
+  if (!canViewCases || state.sidebarMapMode !== "cases") {
+    updateOdnSidebarCharts(list);
+    if (map && document.getElementById("map")?.style.display !== "none") {
+      updateEpidemiologyLayers();
+    }
+  }
+}
+
+function updateOdnSidebarCharts(list) {
+  let done2 = 0, done1 = 0, pending = 0;
+  const wkMap = {};
+  (state.odnAllWeeks || []).forEach(w => wkMap[w] = 0);
+
+  (list || []).forEach(o => {
+    if (o.status === "DONE_2") done2++;
+    else if (o.status === "DONE_1") done1++;
+    else pending++;
+    if (o.week && wkMap[o.week] !== undefined) wkMap[o.week]++;
+  });
+
+  if (state.charts && state.charts.disease) {
+    state.charts.disease.data.labels = ["Chưa xử lý", "Xử lý lần 1", "Đủ 2 lần"];
+    state.charts.disease.data.datasets[0].data = [pending, done1, done2];
+    state.charts.disease.data.datasets[0].backgroundColor = ["#ef4444", "#f97316", "#10b981"];
+    state.charts.disease.update("none");
+  }
+
+  if (state.charts && state.charts.trend) {
+    const recentWeeks = (state.odnAllWeeks || []).slice(-16);
+    state.charts.trend.data.labels = recentWeeks;
+    state.charts.trend.data.datasets[0].label = "Số ODN SXH";
+    state.charts.trend.data.datasets[0].data = recentWeeks.map(w => wkMap[w] || 0);
+    state.charts.trend.update("none");
+  }
+}
+
+window.setSidebarMapMode = function(mode) {
+  const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
+  if (mode === "cases" && !canViewCases) {
+    alert("Tài khoản của bạn được phân quyền chế độ Giám sát Ổ dịch nhỏ SXH (ODN). Chi tiết ca bệnh cá nhân chỉ dành cho Admin CDC hoặc tài khoản được cấp quyền!");
+    return;
+  }
+  state.sidebarMapMode = mode === "cases" ? "cases" : "odn";
+
+  const btnOdn = document.getElementById("btn-mapmode-odn");
+  const btnCases = document.getElementById("btn-mapmode-cases");
+  const secOdn = document.getElementById("sidebar-odn-section");
+  const secCases = document.getElementById("sidebar-cases-section");
+  const legOdn = document.getElementById("legend-odn-items");
+  const legCases = document.getElementById("legend-cases-items");
+  const legTitle = document.getElementById("gis-legend-title");
+  const c1Title = document.getElementById("sidebar-chart1-title");
+  const c2Title = document.getElementById("sidebar-chart2-title");
+  const layerItemCases = document.getElementById("layer-item-cases");
+  const chkCases = document.getElementById("chk-layer-cases");
+
+  if (btnOdn) btnOdn.classList.toggle("active", state.sidebarMapMode === "odn");
+  if (btnCases) btnCases.classList.toggle("active", state.sidebarMapMode === "cases");
+  if (secOdn) secOdn.style.display = state.sidebarMapMode === "odn" ? "block" : "none";
+  if (secCases) secCases.style.display = state.sidebarMapMode === "cases" ? "block" : "none";
+  if (legOdn) legOdn.style.display = state.sidebarMapMode === "odn" ? "block" : "none";
+  if (legCases) legCases.style.display = state.sidebarMapMode === "cases" ? "block" : "none";
+  if (legTitle) legTitle.innerText = state.sidebarMapMode === "odn" ? "Chú giải Ổ dịch nhỏ SXH" : "Chú giải Chi tiết Ca bệnh";
+  if (c1Title) c1Title.innerText = state.sidebarMapMode === "odn" ? "TRẠNG THÁI XỬ LÝ ODN SXH" : "CƠ CẤU BỆNH TẬT";
+  if (c2Title) c2Title.innerText = state.sidebarMapMode === "odn" ? "DIỄN TIẾN ODN THEO TUẦN" : "DIỄN TIẾN THEO THÁNG";
+  if (layerItemCases) layerItemCases.style.display = canViewCases ? "flex" : "none";
+  if (chkCases) chkCases.checked = (state.sidebarMapMode === "cases");
+
+  initTimeSliderRange();
+  if (state.sidebarMapMode === "odn") {
+    applyOdnFilters();
+  } else {
+    applyFilters();
+  }
+};
+
+// ============================================================================
+// ĐỊA BÀN TRỌNG ĐIỂM THEO TUẦN (MỤC I.3) & CHIẾN DỊCH DIỆT LĂNG QUĂNG (MỤC VI)
+// ============================================================================
+function initPriorityWeekSelector() {
+  const select = document.getElementById("priority-week-select");
+  const macro = window.CDC_2026_MACRO_DATA;
+  if (!select || !macro) return;
+
+  const ranges = macro.weekRanges || [];
+  const maxWk = Math.min(50, (macro.wards && macro.wards[0] && macro.wards[0].w_sxh) ? macro.wards[0].w_sxh.length : 49);
+  const targetWk = state.priorityWeek || macro.currentReportWeek || 49;
+
+  select.innerHTML = "";
+  for (let w = maxWk; w >= 1; w--) {
+    const rg = ranges.find(r => r.num === w);
+    const dtText = (rg && rg.from && rg.to) ? ` (${rg.from.substring(0,5)} - ${rg.to.substring(0,5)})` : "";
+    const opt = document.createElement("option");
+    opt.value = String(w);
+    opt.innerText = `Tuần ${w}${dtText}${w === 49 ? " • Báo cáo T49" : ""}`;
+    if (w === targetWk) opt.selected = true;
+    select.appendChild(opt);
+  }
+  state.priorityWeek = targetWk;
+}
+
+window.setPriorityWeek = function(wk) {
+  const maxWk = (window.CDC_2026_MACRO_DATA?.wards?.[0]?.w_sxh?.length) || 50;
+  const num = Math.max(1, Math.min(maxWk, parseInt(wk, 10) || 49));
+  state.priorityWeek = num;
+  const select = document.getElementById("priority-week-select");
+  if (select) select.value = String(num);
+  renderPriorityWardsTable();
+};
+
+window.stepPriorityWeek = function(delta) {
+  setPriorityWeek((state.priorityWeek || 49) + delta);
+};
+
+window.setPrioritySort = function(sortKey) {
+  state.prioritySort = sortKey || "cum";
+  ["cum", "week", "rate", "4w"].forEach(k => {
+    const btn = document.getElementById("psort-" + k);
+    if (btn) btn.classList.toggle("active", state.prioritySort === k);
+  });
+  renderPriorityWardsTable();
+};
+
+function getPriorityWardsMetrics(weekNum) {
+  const macro = window.CDC_2026_MACRO_DATA;
+  if (!macro || !Array.isArray(macro.wards)) return [];
+  const wk = Math.max(1, parseInt(weekNum, 10) || 49);
+
+  const list = macro.wards.map(w => {
+    const ws = w.w_sxh || [];
+    const wo = w.w_odn || [];
+    const inWeek = ws[wk - 1] || 0;
+    const cum = ws.length > 0 ? ws.slice(0, wk).reduce((a, b) => a + (b || 0), 0) : (w.sxh_cum || 0);
+    const sum4w = ws.length > 0 ? ws.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0) : (w.sxh_4w || 0);
+    const rate = w.pop > 0 ? (cum / w.pop) * 100000 : (w.sxh_rate || 0);
+    const odnWeek = wo[wk - 1] || 0;
+    const odnCum = wo.length > 0 ? wo.slice(0, wk).reduce((a, b) => a + (b || 0), 0) : (w.odn_cum || 0);
+
+    return {
+      ward: w.ward,
+      district: w.district,
+      pop: w.pop || 0,
+      inWeek,
+      cum,
+      rate,
+      sum4w,
+      odnWeek,
+      odnCum,
+      isPriority20: false
+    };
+  });
+
+  // Đánh dấu Top 20 địa bàn trọng điểm theo Tổng số ca mắc SXHD tích lũy (đúng chuẩn Mục I.3 Báo cáo CDC)
+  const byCum = list.slice().sort((a, b) => b.cum - a.cum || b.inWeek - a.inWeek);
+  byCum.slice(0, 20).forEach(item => { item.isPriority20 = true; });
+  return byCum;
+}
+
+function renderPriorityWardsTable() {
+  const tbody = document.getElementById("priority-wards-tbody");
+  const descEl = document.getElementById("priority-week-range-desc");
+  const macro = window.CDC_2026_MACRO_DATA;
+  if (!tbody || !macro) return;
+
+  const wk = state.priorityWeek || 49;
+  const ranges = macro.weekRanges || [];
+  const rg = ranges.find(r => r.num === wk);
+  const dtStr = (rg && rg.from && rg.to) ? `(${rg.from} – ${rg.to})` : "";
+  if (descEl) {
+    descEl.innerHTML = `Khung thời gian: <b>Tuần ${wk}</b> ${dtStr} • Top 20 xã/phường trọng điểm cần tập trung phòng, chống SXHD toàn thành phố`;
+  }
+
+  const allMetrics = getPriorityWardsMetrics(wk);
+  const top20 = allMetrics.filter(x => x.isPriority20);
+
+  const sortMode = state.prioritySort || "cum";
+  top20.sort((a, b) => {
+    if (sortMode === "week") return b.inWeek - a.inWeek || b.cum - a.cum;
+    if (sortMode === "rate") return b.rate - a.rate || b.cum - a.cum;
+    if (sortMode === "4w") return b.sum4w - a.sum4w || b.cum - a.cum;
+    return b.cum - a.cum || b.inWeek - a.inWeek;
+  });
+
+  tbody.innerHTML = top20.map((item, idx) => {
+    const rankStyle = idx < 3
+      ? "background:rgba(239,68,68,0.22); color:#f87171; border:1px solid rgba(239,68,68,0.5);"
+      : (idx < 10
+          ? "background:rgba(249,115,22,0.18); color:#fb923c; border:1px solid rgba(249,115,22,0.45);"
+          : "background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35);");
+    return `
+      <tr>
+        <td style="text-align:center;">
+          <span style="display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; font-size:0.74rem; font-weight:700; ${rankStyle}">${idx + 1}</span>
+        </td>
+        <td>
+          <div style="font-weight:700; color:var(--text-main);">${item.ward}</div>
+          <div style="font-size:0.68rem; color:var(--text-muted);">Khu vực: ${item.district} • Dân số: ${item.pop.toLocaleString("vi-VN")}</div>
+        </td>
+        <td style="text-align:right; font-weight:700; color:#fb923c;">${item.inWeek.toLocaleString("vi-VN")}</td>
+        <td style="text-align:right; font-weight:700; color:var(--text-main); font-size:0.86rem;">${item.cum.toLocaleString("vi-VN")}</td>
+        <td style="text-align:right; font-weight:600; color:${item.rate >= 1000 ? '#ef4444' : '#38bdf8'};">${item.rate.toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
+        <td style="text-align:right; font-weight:600; color:#eab308;">${item.sum4w.toLocaleString("vi-VN")}</td>
+        <td style="text-align:right; font-size:0.76rem;">
+          <b style="color:#f43f5e;">${item.odnWeek}</b> ổ / <span style="color:var(--text-muted);">${item.odnCum} lũy kế</span>
+        </td>
+        <td style="text-align:center;">
+          <span style="display:inline-flex; align-items:center; gap:0.25rem; padding:0.18rem 0.5rem; border-radius:9999px; background:rgba(239,68,68,0.16); color:#f87171; border:1px solid rgba(239,68,68,0.4); font-size:0.68rem; font-weight:700; white-space:nowrap;">
+            <i class="fa-solid fa-triangle-exclamation"></i> Ra quân 01 tuần/lần
+          </span>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  renderCampaignMucVI(allMetrics);
+}
+
+function normalizeVnSearch(str) {
+  return String(str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+}
+
+function renderCampaignMucVI(precomputedMetrics) {
+  const box1 = document.getElementById("campaign-list-1w");
+  const box2 = document.getElementById("campaign-list-2w");
+  const cnt1 = document.getElementById("campaign-count-1w");
+  const cnt2 = document.getElementById("campaign-count-2w");
+  const wkBadge = document.getElementById("campaign-week-badge");
+  if (!box1 || !box2) return;
+
+  const wk = state.priorityWeek || 49;
+  if (wkBadge) wkBadge.innerText = `Tuần ${wk}`;
+
+  const metrics = precomputedMetrics || getPriorityWardsMetrics(wk);
+  const query = normalizeVnSearch(document.getElementById("campaign-search-input")?.value || "");
+
+  const allGroup1 = metrics.filter(x => x.isPriority20);
+  const allGroup2 = metrics.filter(x => !x.isPriority20);
+
+  const f1 = query ? allGroup1.filter(x => normalizeVnSearch(x.ward + " " + x.district).includes(query)) : allGroup1;
+  const f2 = query ? allGroup2.filter(x => normalizeVnSearch(x.ward + " " + x.district).includes(query)) : allGroup2;
+
+  if (cnt1) cnt1.innerText = query ? `${f1.length} / ${allGroup1.length} xã/phường` : `${allGroup1.length} xã/phường`;
+  if (cnt2) cnt2.innerText = query ? `${f2.length} / ${allGroup2.length} xã/phường` : `${allGroup2.length} xã/phường`;
+
+  const liveMap = state.campaignLiveMap || {};
+
+  box1.innerHTML = f1.length > 0 ? f1.map((item, idx) => {
+    const live = liveMap[item.ward.toLowerCase()];
+    const liveBadge = live ? ` • Đã ra quân: <b>${live.cum || 0}</b> đợt` : "";
+    return `
+      <div class="campaign-ward-item item-1w">
+        <span class="cw-stt">${idx + 1}</span>
+        <div class="cw-info">
+          <div class="cw-name" title="${item.ward}">${item.ward}</div>
+          <div class="cw-meta">${item.cum.toLocaleString("vi-VN")} ca SXH • ${item.odnCum} ODN${liveBadge}</div>
+        </div>
+      </div>
+    `;
+  }).join("") : '<div style="grid-column:1/-1; font-size:0.75rem; color:var(--text-muted); padding:0.75rem;">Không có địa phương phù hợp từ khóa trong Nhóm I.</div>';
+
+  box2.innerHTML = f2.length > 0 ? f2.map((item, idx) => {
+    const live = liveMap[item.ward.toLowerCase()];
+    const liveBadge = live ? ` • Đã ra quân: <b>${live.cum || 0}</b> đợt` : "";
+    return `
+      <div class="campaign-ward-item item-2w">
+        <span class="cw-stt">${idx + 1}</span>
+        <div class="cw-info">
+          <div class="cw-name" title="${item.ward}">${item.ward}</div>
+          <div class="cw-meta">${item.cum.toLocaleString("vi-VN")} ca SXH • ${item.odnCum} ODN${liveBadge}</div>
+        </div>
+      </div>
+    `;
+  }).join("") : '<div style="grid-column:1/-1; font-size:0.75rem; color:var(--text-muted); padding:0.75rem;">Không có địa phương phù hợp từ khóa trong Nhóm II.</div>';
+}
+window.renderCampaignMucVI = renderCampaignMucVI;
+
+window.toggleCampaignSheetConfig = function() {
+  const box = document.getElementById("campaign-sheet-config-box");
+  if (!box) return;
+  const willShow = box.style.display === "none" || !box.style.display;
+  box.style.display = willShow ? "block" : "none";
+  if (willShow) {
+    const inp = document.getElementById("campaign-sheet-url-input");
+    if (inp) inp.value = localStorage.getItem("CDC_CAMPAIGN_GSHEET_URL") || "";
+  }
+};
+
+window.syncCampaignFromSheetInput = async function() {
+  const inp = document.getElementById("campaign-sheet-url-input");
+  const statusEl = document.getElementById("campaign-sync-status");
+  const url = inp ? inp.value.trim() : "";
+  if (!url) {
+    alert("Vui lòng dán đường dẫn bảng dữ liệu chiến dịch diệt lăng quăng (Mục VI)!");
+    return;
+  }
+  const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (!idMatch) {
+    alert("Đường dẫn Google Sheets không hợp lệ!");
+    return;
+  }
+  const sheetId = idMatch[1];
+  const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
+  const gid = gidMatch ? gidMatch[1] : "0";
+  if (statusEl) statusEl.innerText = "Đang tải dữ liệu chiến dịch từ Google Sheet...";
+
+  try {
+    const res = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json&gid=${gid}`);
+    const text = await res.text();
+    const json = JSON.parse(text.replace(/^[^{]*\(/, "").replace(/\);?\s*$/, ""));
+    const map = {};
+    (json?.table?.rows || []).forEach(r => {
+      const c = r.c || [];
+      const wName = formatGvizCellVal(c[1] || c[0]);
+      if (!wName) return;
+      const norm = normalizeOdnWard(wName).toLowerCase();
+      map[norm] = {
+        prevWeek: (c[2] && typeof c[2].v === "number") ? c[2].v : 0,
+        thisWeek: (c[3] && typeof c[3].v === "number") ? c[3].v : 0,
+        cum: (c[4] && typeof c[4].v === "number") ? c[4].v : 0
+      };
+    });
+    state.campaignLiveMap = map;
+    localStorage.setItem("CDC_CAMPAIGN_GSHEET_URL", url);
+    if (statusEl) statusEl.innerText = `Đã đồng bộ thành công ${Object.keys(map).length} đơn vị từ bảng trực tuyến!`;
+    renderCampaignMucVI();
+  } catch (err) {
+    console.warn("Lỗi đồng bộ Mục VI:", err);
+    if (statusEl) statusEl.innerText = "Không thể kết nối trực tiếp; vui lòng kiểm tra quyền chia sẻ công khai của bảng tính.";
+  }
+};
+
+window.resetCampaignSheetSource = function() {
+  localStorage.removeItem("CDC_CAMPAIGN_GSHEET_URL");
+  state.campaignLiveMap = null;
+  const inp = document.getElementById("campaign-sheet-url-input");
+  const statusEl = document.getElementById("campaign-sync-status");
+  if (inp) inp.value = "";
+  if (statusEl) statusEl.innerText = "Đang đồng bộ tự động từ 20 địa bàn trọng điểm tuần đang chọn";
+  renderCampaignMucVI();
+};
+
 function updateGuestDashboard() {
   const macro = window.CDC_2026_MACRO_DATA;
   const isAuth = window.authService && window.authService.isAuthenticated();
@@ -1774,33 +2698,52 @@ function updateGuestDashboard() {
     const elRate = document.getElementById("guest-kpi-rate");
     const elDeaths = document.getElementById("guest-kpi-deaths");
 
-    if (elTotal) elTotal.innerText = (kpis.totalCases2026 || 19739).toLocaleString("vi-VN");
-    if (elW48Total) elW48Total.innerText = (kpis.totalThisWeek || 2115).toLocaleString("vi-VN");
-    if (elSxh) elSxh.innerText = (kpis.sxh?.total2026 || 15020).toLocaleString("vi-VN");
-    if (elW48Sxh) elW48Sxh.innerText = (kpis.sxh?.thisWeek || 2078).toLocaleString("vi-VN");
-    if (elTcm) elTcm.innerText = (kpis.tcm?.total2026 || 4719).toLocaleString("vi-VN");
-    if (elW48Tcm) elW48Tcm.innerText = (kpis.tcm?.thisWeek || 37).toLocaleString("vi-VN");
-    if (elOdn) elOdn.innerText = (kpis.odnSummary?.total || 937).toLocaleString("vi-VN");
-    if (elW48Odn) elW48Odn.innerText = (kpis.odnSummary?.thisWeek || 55).toLocaleString("vi-VN");
-    if (elRate) elRate.innerText = (kpis.incidenceRatePer100k || 688.7).toLocaleString("vi-VN");
+    const wkNum = macro.currentReportWeek || 49;
+    const elWkLbl = document.getElementById("guest-kpi-wk-lbl");
+    if (elWkLbl) elWkLbl.innerText = "Tuần " + wkNum;
+
+    if (elTotal) elTotal.innerText = (kpis.totalCases2026 || 21883).toLocaleString("vi-VN");
+    if (elW48Total) elW48Total.innerText = (kpis.totalThisWeek || 2144).toLocaleString("vi-VN");
+    if (elSxh) elSxh.innerText = (kpis.sxh?.total2026 || 17128).toLocaleString("vi-VN");
+    if (elW48Sxh) elW48Sxh.innerText = (kpis.sxh?.thisWeek || 2108).toLocaleString("vi-VN");
+    if (elTcm) elTcm.innerText = (kpis.tcm?.total2026 || 4755).toLocaleString("vi-VN");
+    if (elW48Tcm) elW48Tcm.innerText = (kpis.tcm?.thisWeek || 36).toLocaleString("vi-VN");
+    if (elOdn) elOdn.innerText = (kpis.odnSummary?.total || 1028).toLocaleString("vi-VN");
+    if (elW48Odn) elW48Odn.innerText = (kpis.odnSummary?.thisWeek || 77).toLocaleString("vi-VN");
+    if (elRate) elRate.innerText = (kpis.incidenceRatePer100k || 763.5).toLocaleString("vi-VN");
     if (elDeaths) elDeaths.innerText = (kpis.totalDeaths || 0) + " ca (0,0%)";
+
+    // Cập nhật các nhãn Điểm nóng Tuần hiện tại
+    const tagHot = document.getElementById("guest-hotspots-tag");
+    const col1Hot = document.getElementById("hotspot-col1-title");
+    const odnTotNum = document.getElementById("hotspot-odn-total-num");
+    const odnTotDesc = document.getElementById("hotspot-odn-total-desc");
+    const odnSxhLeg = document.getElementById("hotspot-odn-sxh-leg");
+    if (tagHot) tagHot.innerHTML = `<i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> GIÁM SÁT TRỌNG ĐIỂM TUẦN ${wkNum}`;
+    if (col1Hot) col1Hot.innerText = `Top 5 Xã/Phường Ca Mắc Mới Cao Nhất (Tuần ${wkNum})`;
+    if (odnTotNum) odnTotNum.innerText = (kpis.odnSummary?.total || 1028).toLocaleString("vi-VN");
+    if (odnTotDesc) odnTotDesc.innerHTML = `ổ dịch (SXH: <b>${(kpis.sxh?.odnTotal || 950).toLocaleString("vi-VN")}</b>, TCM: <b>${kpis.tcm?.odnTotal || 78}</b>)`;
+    if (odnSxhLeg) odnSxhLeg.innerHTML = `<span class="dot-sxh"></span> SXH: ${(kpis.sxh?.odnTotal || 950).toLocaleString("vi-VN")} ổ (${kpis.sxh?.odnRatio2025 || "Gấp 5,4 lần 2025"})`;
 
     // Cập nhật Biểu đồ Đường cong Dịch tễ
     updateGuestTrendChart(state.guestTrendMode || "week");
 
-    // Cập nhật Biểu đồ Cơ cấu bệnh (SXH: 15.020, TCM: 4.719)
+    // Cập nhật Biểu đồ Cơ cấu bệnh
     if (state.guestCharts && state.guestCharts.disease) {
       state.guestCharts.disease.data.labels = ["Sốt xuất huyết Dengue", "Tay chân miệng (TCM)", "Bệnh khác"];
       state.guestCharts.disease.data.datasets[0].data = [
-        kpis.sxh?.total2026 || 15020,
-        kpis.tcm?.total2026 || 4719,
+        kpis.sxh?.total2026 || 17128,
+        kpis.tcm?.total2026 || 4755,
         0
       ];
       state.guestCharts.disease.update();
     }
 
-    // Cập nhật Điểm Nóng Dịch Tễ Tuần 48
+    // Cập nhật Điểm Nóng Dịch Tễ
     renderGuestHotspots(macro.hotspots);
+
+    // Cập nhật Địa bàn trọng điểm theo tuần & Mục VI
+    renderPriorityWardsTable();
 
     // Cập nhật 15 Khu vực theo dữ liệu 94 Xã/Phường
     updateGuestDistrictsAnalysisFromMacro(macro);
@@ -2337,7 +3280,35 @@ function updateViewMode() {
     // Cập nhật thông tin tổng quan ca bệnh Đà Nẵng
     updateGuestDashboard();
   } else {
-    // CHẾ ĐỘ ĐÃ ĐĂNG NHẬP (ADMIN HOẶC TRẠM Y TẾ): HIỆN BỘ CHUYỂN GÓC NHÌN & MỞ KHÓA BẢN ĐỒ GIS
+    // CHẾ ĐỘ ĐÃ ĐĂNG NHẬP (ADMIN, TYT HOẶC UBND): HIỆN BỘ CHUYỂN GÓC NHÌN & BẢN ĐỒ ODN SXH
+    const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
+    if (!canViewCases) {
+      state.sidebarMapMode = "odn";
+    }
+
+    const modeSwitch = document.getElementById("sidebar-map-mode-switch");
+    const layerItemCases = document.getElementById("layer-item-cases");
+    if (modeSwitch) modeSwitch.style.display = canViewCases ? "block" : "none";
+    if (layerItemCases) layerItemCases.style.display = canViewCases ? "flex" : "none";
+
+    // Đồng bộ trạng thái UI Sidebar theo chế độ (ODN vs Cases)
+    const secOdn = document.getElementById("sidebar-odn-section");
+    const secCases = document.getElementById("sidebar-cases-section");
+    const legOdn = document.getElementById("legend-odn-items");
+    const legCases = document.getElementById("legend-cases-items");
+    const legTitle = document.getElementById("gis-legend-title");
+    const c1Title = document.getElementById("sidebar-chart1-title");
+    const c2Title = document.getElementById("sidebar-chart2-title");
+    const activeMode = canViewCases ? (state.sidebarMapMode || "odn") : "odn";
+
+    if (secOdn) secOdn.style.display = activeMode === "odn" ? "block" : "none";
+    if (secCases) secCases.style.display = activeMode === "cases" ? "block" : "none";
+    if (legOdn) legOdn.style.display = activeMode === "odn" ? "block" : "none";
+    if (legCases) legCases.style.display = activeMode === "cases" ? "block" : "none";
+    if (legTitle) legTitle.innerText = activeMode === "odn" ? "Chú giải Ổ dịch nhỏ SXH" : "Chú giải Chi tiết Ca bệnh";
+    if (c1Title) c1Title.innerText = activeMode === "odn" ? "TRẠNG THÁI XỬ LÝ ODN SXH" : "CƠ CẤU BỆNH TẬT";
+    if (c2Title) c2Title.innerText = activeMode === "odn" ? "DIỄN TIẾN ODN THEO TUẦN" : "DIỄN TIẾN THEO THÁNG";
+
     if (viewToggle) viewToggle.style.display = "inline-flex";
     if (btnViewMap) btnViewMap.classList.add("active");
     if (btnViewDash) btnViewDash.classList.remove("active");
@@ -2363,14 +3334,16 @@ function updateViewMode() {
       setTimeout(() => {
         try {
           map.invalidateSize();
-          updateEpidemiologyLayers();
+          if (activeMode === "odn") applyOdnFilters();
+          else updateEpidemiologyLayers();
         } catch (err) {
           console.warn("Lỗi cập nhật lớp dịch tễ sau đăng nhập:", err);
         }
       }, 150);
     } else {
       try {
-        updateEpidemiologyLayers();
+        if (activeMode === "odn") applyOdnFilters();
+        else updateEpidemiologyLayers();
       } catch (err) {
         console.warn("Lỗi cập nhật lớp dịch tễ:", err);
       }
@@ -2430,55 +3403,77 @@ window.switchMainView = switchMainView;
 // ============================================================================
 // TIME SLIDER SIMULATION (TUA TIẾN ĐỘ THỜI GIAN)
 // ============================================================================
+function isOdnSliderActive() {
+  const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
+  return !canViewCases || state.sidebarMapMode !== "cases";
+}
+
 function initTimeSliderRange() {
   const slider = document.getElementById("time-slider");
-  if (!slider || !state.allMonths.length) return;
+  if (!slider) return;
+  const listLen = isOdnSliderActive() ? (state.odnAllWeeks || []).length : (state.allMonths || []).length;
+  if (!listLen) return;
 
   slider.min = 0;
-  slider.max = state.allMonths.length;
-  slider.value = state.allMonths.length; // Mặc định ở cuối (Tất cả)
-
+  slider.max = listLen;
+  slider.value = listLen;
   updateTimeSliderDisplay();
 }
 
 function updateTimeSliderDisplay() {
   const slider = document.getElementById("time-slider");
   const label = document.getElementById("time-slider-val");
-  const val = parseInt(slider.value);
+  if (!slider || !label) return;
+  const val = parseInt(slider.value, 10);
 
-  if (val >= state.allMonths.length) {
-    state.activeMonth = "ALL";
-    label.innerText = "Toàn thời gian (2025 - 2026)";
+  if (isOdnSliderActive()) {
+    const weeks = state.odnAllWeeks || [];
+    if (val >= weeks.length) {
+      state.odnFilterWeek = "ALL";
+      label.innerText = "Tất cả ODN SXH (Năm 2026)";
+    } else {
+      const wk = weeks[val];
+      state.odnFilterWeek = wk;
+      label.innerText = `Tuần ${wk.replace("T", "")} / 2026`;
+    }
+    const selWk = document.getElementById("odn-filter-week");
+    if (selWk) selWk.value = state.odnFilterWeek;
   } else {
-    state.activeMonth = state.allMonths[val];
-    label.innerText = `Tháng ${state.activeMonth.substring(5)}/${state.activeMonth.substring(0, 4)}`;
+    if (val >= state.allMonths.length) {
+      state.activeMonth = "ALL";
+      label.innerText = "Toàn thời gian (2025 - 2026)";
+    } else {
+      state.activeMonth = state.allMonths[val];
+      label.innerText = `Tháng ${state.activeMonth.substring(5)}/${state.activeMonth.substring(0, 4)}`;
+    }
   }
 }
 
 function togglePlayTime() {
   const btn = document.getElementById("btn-play-time");
   const slider = document.getElementById("time-slider");
+  if (!btn || !slider) return;
 
+  const listLen = isOdnSliderActive() ? (state.odnAllWeeks || []).length : (state.allMonths || []).length;
   state.isPlayingTime = !state.isPlayingTime;
 
   if (state.isPlayingTime) {
     btn.innerHTML = `<i class="fa-solid fa-pause"></i>`;
-    // Bắt đầu từ đầu nếu đang ở cuối
-    if (parseInt(slider.value) >= state.allMonths.length) {
+    if (parseInt(slider.value, 10) >= listLen) {
       slider.value = 0;
     }
 
     state.playInterval = setInterval(() => {
-      let cur = parseInt(slider.value);
-      if (cur < state.allMonths.length - 1) {
+      let cur = parseInt(slider.value, 10);
+      if (cur < listLen - 1) {
         slider.value = cur + 1;
         updateTimeSliderDisplay();
-        applyFilters();
+        if (isOdnSliderActive()) applyOdnFilters();
+        else applyFilters();
       } else {
-        // Hết vòng lặp
         togglePlayTime();
       }
-    }, 1200);
+    }, 900);
   } else {
     btn.innerHTML = `<i class="fa-solid fa-play"></i>`;
     clearInterval(state.playInterval);
@@ -2548,12 +3543,43 @@ function initUIEvents() {
     applyFilters();
   });
 
+  // Bộ lọc ODN SXH trên Sidebar
+  const odnWkSel = document.getElementById("odn-filter-week");
+  const odnWardSel = document.getElementById("odn-filter-ward");
+  const odnStSel = document.getElementById("odn-filter-status");
+  const odnCoordSel = document.getElementById("odn-filter-coord");
+  if (odnWkSel) {
+    odnWkSel.addEventListener("change", (e) => {
+      state.odnFilterWeek = e.target.value;
+      applyOdnFilters();
+    });
+  }
+  if (odnWardSel) {
+    odnWardSel.addEventListener("change", (e) => {
+      state.odnFilterWard = e.target.value;
+      applyOdnFilters();
+    });
+  }
+  if (odnStSel) {
+    odnStSel.addEventListener("change", (e) => {
+      state.odnFilterStatus = e.target.value;
+      applyOdnFilters();
+    });
+  }
+  if (odnCoordSel) {
+    odnCoordSel.addEventListener("change", (e) => {
+      state.odnFilterCoord = e.target.value;
+      applyOdnFilters();
+    });
+  }
+
   // Time Slider Input
   const slider = document.getElementById("time-slider");
   if (slider) {
     slider.addEventListener("input", () => {
       updateTimeSliderDisplay();
-      applyFilters();
+      if (isOdnSliderActive()) applyOdnFilters();
+      else applyFilters();
     });
   }
 
@@ -2578,6 +3604,7 @@ function initUIEvents() {
   // Layer Switcher Checkboxes
   const layerToggles = {
     "chk-layer-districts": layerGroups.districts,
+    "chk-layer-odn": layerGroups.odnMarkers,
     "chk-layer-cases": layerGroups.caseMarkers,
     "chk-layer-buffer": layerGroups.bufferZone,
     "chk-layer-heat": layerGroups.heatmap,
@@ -3200,27 +4227,27 @@ function flyToUserArea(user) {
     return;
   }
 
-  // Nếu là Trạm Y tế: tìm tọa độ các ca bệnh của phường đó để tính tâm
-  const wardCases = state.rawCases.filter(c => c.w === user.ward && typeof c.lat === "number" && !isNaN(c.lat) && typeof c.lng === "number" && !isNaN(c.lng));
-  if (wardCases.length > 0) {
+  // Ưu tiên tìm tâm từ các Ổ dịch nhỏ SXH thuộc địa bàn TYT / UBND
+  const wardOdns = (state.odnList || []).filter(o => o.ward === user.ward && typeof o.lat === "number" && !isNaN(o.lat));
+  if (wardOdns.length > 0) {
     let sumLat = 0, sumLng = 0;
-    const sample = wardCases.slice(0, 30);
-    sample.forEach(c => {
-      sumLat += c.lat;
-      sumLng += c.lng;
-    });
-    const avgLat = sumLat / sample.length;
-    const avgLng = sumLng / sample.length;
-    if (!isNaN(avgLat) && !isNaN(avgLng)) {
-      map.flyTo([avgLat, avgLng], 14, { duration: 1.5 });
-      return;
-    }
+    const sample = wardOdns.slice(0, 30);
+    sample.forEach(o => { sumLat += o.lat; sumLng += o.lng; });
+    map.flyTo([sumLat / sample.length, sumLng / sample.length], 14, { duration: 1.4 });
+    return;
+  }
+
+  // Fallback: tìm trong bảng tọa độ chuẩn 94 Xã/Phường
+  const wardCoord = (window.WARD_COORDS_MAP || {})[user.ward];
+  if (wardCoord && wardCoord.length === 2) {
+    map.flyTo(wardCoord, 14, { duration: 1.4 });
+    return;
   }
 
   // Fallback: tìm trong danh mục cơ sở y tế
   const fac = (window.DANANG_FACILITIES || []).find(f => f.ward === user.ward && f.lat && f.lng);
   if (fac) {
-    map.flyTo([fac.lat, fac.lng], 14, { duration: 1.5 });
+    map.flyTo([fac.lat, fac.lng], 14, { duration: 1.4 });
     return;
   }
 
@@ -3236,8 +4263,18 @@ window.addEventListener('auth:change', (e) => {
     state.activeWard = "ALL";
     state.activeStatus = "ALL";
     state.activeMonth = "ALL";
+    state.odnFilterWeek = "ALL";
+    state.odnFilterWard = "ALL";
+    state.odnFilterStatus = "ALL";
+    state.odnFilterCoord = "ALL";
+    state.sidebarMapMode = "odn";
+  } else {
+    state.sidebarMapMode = "odn";
   }
   populateWardDropdown();
+  populateOdnFilters();
+  initTimeSliderRange();
   flyToUserArea(user);
+  applyOdnFilters();
   applyFilters();
 });

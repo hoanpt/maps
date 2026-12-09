@@ -115,12 +115,15 @@ body {
 .brand-section {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.75rem;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .brand-logo {
   width: 38px;
   height: 38px;
+  flex-shrink: 0;
   background: linear-gradient(135deg, #0ea5e9, #3b82f6);
   border-radius: 8px;
   display: flex;
@@ -131,21 +134,29 @@ body {
   box-shadow: 0 0 12px rgba(14, 165, 233, 0.5);
 }
 
+.brand-text {
+  min-width: 0;
+}
+
 .brand-text h1 {
-  font-size: 1.05rem;
+  font-size: 0.98rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: #ffffff;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
+  white-space: nowrap;
 }
 
 .brand-text p {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .live-badge {
@@ -178,21 +189,24 @@ body {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.45rem;
+  flex-wrap: nowrap;
 }
 
 .btn-header {
   background: rgba(51, 65, 85, 0.7);
   border: 1px solid var(--border-color);
   color: var(--text-main);
-  padding: 0.45rem 0.85rem;
+  padding: 0.42rem 0.7rem;
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.2s ease;
 }
 
@@ -230,14 +244,16 @@ body {
   background: transparent;
   border: none;
   color: var(--text-muted);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  padding: 0.35rem 0.65rem;
+  padding: 0.35rem 0.6rem;
   border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.3rem;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.2s ease;
 }
 
@@ -2251,6 +2267,46 @@ body {
     padding: 0.45rem 0.55rem !important;
   }
 
+  /* PRIORITY WARDS & CAMPAIGN MỤC VI MOBILE */
+  .priority-controls-bar,
+  .campaign-tools-bar {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    width: 100% !important;
+    gap: 0.45rem !important;
+  }
+  .week-nav-group {
+    width: 100% !important;
+    justify-content: space-between !important;
+  }
+  .week-select-compact {
+    flex: 1 !important;
+    min-width: 0 !important;
+  }
+  .priority-sort-pills {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 0.3rem !important;
+    width: 100% !important;
+  }
+  .p-sort-btn {
+    flex: 1 1 46% !important;
+    text-align: center !important;
+    justify-content: center !important;
+    padding: 0.35rem 0.4rem !important;
+  }
+  .campaign-split-grid {
+    grid-template-columns: 1fr !important;
+    gap: 0.85rem !important;
+  }
+  .campaign-search-wrap {
+    width: 100% !important;
+  }
+  .btn-campaign-source {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+
   .guidance-grid {
     grid-template-columns: 1fr;
     gap: 0.75rem;
@@ -3452,6 +3508,399 @@ body, .header-bar, .sidebar, .guest-view-container, .chart-glass-panel, .kpi-gla
 .light-theme .trend-tab-btn.active {
   background: #0284c7 !important;
   color: #ffffff !important;
+}
+
+/* ============================================================================
+   SIDEBAR MAP MODE SWITCH & ODN SXH CONTROLS
+   ============================================================================ */
+.mapmode-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 0.4rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.mapmode-tab-btn:hover {
+  color: var(--text-main);
+  border-color: var(--accent-cyan);
+}
+.mapmode-tab-btn.active {
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff !important;
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(14, 165, 233, 0.35);
+}
+
+.odn-popup-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff !important;
+  text-decoration: none;
+  font-size: 0.73rem;
+  font-weight: 600;
+  transition: opacity 0.2s;
+}
+.odn-popup-link-btn:hover {
+  opacity: 0.9;
+}
+
+/* ============================================================================
+   ĐỊA BÀN TRỌNG ĐIỂM THEO TUẦN (MỤC I.3) & CHIẾN DỊCH RA QUÂN (MỤC VI)
+   ============================================================================ */
+.priority-controls-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.45rem;
+}
+
+.week-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border-color);
+  padding: 0.25rem 0.35rem;
+  border-radius: 8px;
+}
+
+.btn-week-step {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: rgba(30, 41, 59, 0.8);
+  color: var(--text-main);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.72rem;
+  transition: all 0.2s;
+}
+.btn-week-step:hover {
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+}
+
+.week-select-compact {
+  font-size: 0.75rem !important;
+  padding: 0.28rem 0.55rem !important;
+  min-width: 195px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.btn-week-latest {
+  background: rgba(14, 165, 233, 0.18);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 6px;
+  padding: 0.28rem 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  height: 28px;
+  white-space: nowrap;
+}
+.btn-week-latest:hover {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.priority-sort-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.p-sort-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.26rem 0.55rem;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.p-sort-btn:hover {
+  color: var(--text-main);
+}
+.p-sort-btn.active {
+  background: #ef4444;
+  color: #ffffff !important;
+}
+
+.campaign-tools-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.campaign-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 245px;
+}
+.campaign-search-wrap i {
+  position: absolute;
+  left: 0.65rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+.campaign-search-input {
+  width: 100%;
+  padding: 0.4rem 0.65rem 0.4rem 2rem !important;
+  font-size: 0.75rem !important;
+  border-radius: 7px !important;
+}
+
+.btn-campaign-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(14, 165, 233, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 7px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.btn-campaign-source:hover {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.campaign-split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.campaign-group-card {
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.campaign-group-card.group-weekly-1 {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.campaign-group-card.group-weekly-2 {
+  border-color: rgba(14, 165, 233, 0.4);
+}
+
+.campaign-group-header {
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.65rem;
+  border-bottom: 1px solid var(--border-color);
+}
+.campaign-group-header.header-1w {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.16), rgba(249, 115, 22, 0.1));
+}
+.campaign-group-header.header-2w {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.16), rgba(16, 185, 129, 0.08));
+}
+
+.cg-code {
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.2rem;
+}
+.header-1w .cg-code { color: #fca5a5; }
+.header-2w .cg-code { color: #7dd3fc; }
+
+.cg-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.cg-count-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cg-count-badge.badge-1w {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+}
+.cg-count-badge.badge-2w {
+  background: rgba(14, 165, 233, 0.22);
+  color: #7dd3fc;
+  border: 1px solid rgba(14, 165, 233, 0.45);
+}
+
+.campaign-list-box {
+  padding: 0.65rem 0.75rem;
+  max-height: 410px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.45rem;
+  align-content: start;
+}
+
+.campaign-ward-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 7px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(51, 65, 85, 0.55);
+  transition: border-color 0.2s, transform 0.15s;
+}
+.campaign-ward-item:hover {
+  border-color: var(--accent-cyan);
+  transform: translateY(-1px);
+}
+.campaign-ward-item.item-1w {
+  border-left: 3px solid #ef4444;
+}
+.campaign-ward-item.item-2w {
+  border-left: 3px solid #0ea5e9;
+}
+
+.cw-stt {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.item-1w .cw-stt { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+.item-2w .cw-stt { background: rgba(14, 165, 233, 0.2); color: #7dd3fc; }
+
+.cw-info {
+  min-width: 0;
+  flex: 1;
+}
+.cw-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cw-meta {
+  font-size: 0.67rem;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+/* Light Theme Overrides for Priority Wards, Campaign Mục VI, Map Mode Switch */
+[data-theme="light"] .sidebar-mode-switch,
+.light-theme .sidebar-mode-switch {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+[data-theme="light"] .mapmode-tab-btn,
+.light-theme .mapmode-tab-btn {
+  background: #ffffff !important;
+  color: #475569 !important;
+  border-color: #cbd5e1 !important;
+}
+[data-theme="light"] .week-nav-group,
+.light-theme .week-nav-group,
+[data-theme="light"] .priority-sort-pills,
+.light-theme .priority-sort-pills {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+[data-theme="light"] .btn-week-step,
+.light-theme .btn-week-step {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+[data-theme="light"] .p-sort-btn,
+.light-theme .p-sort-btn {
+  color: #475569 !important;
+}
+[data-theme="light"] .campaign-group-card,
+.light-theme .campaign-group-card {
+  background: #f8fafc !important;
+}
+[data-theme="light"] .campaign-group-header.header-1w,
+.light-theme .campaign-group-header.header-1w {
+  background: #fef2f2 !important;
+}
+[data-theme="light"] .campaign-group-header.header-2w,
+.light-theme .campaign-group-header.header-2w {
+  background: #f0f9ff !important;
+}
+[data-theme="light"] .header-1w .cg-code,
+.light-theme .header-1w .cg-code { color: #dc2626 !important; }
+[data-theme="light"] .header-2w .cg-code,
+.light-theme .header-2w .cg-code { color: #0284c7 !important; }
+[data-theme="light"] .cg-count-badge.badge-1w,
+.light-theme .cg-count-badge.badge-1w {
+  background: #fee2e2 !important;
+  color: #dc2626 !important;
+}
+[data-theme="light"] .cg-count-badge.badge-2w,
+.light-theme .cg-count-badge.badge-2w {
+  background: #e0f2fe !important;
+  color: #0284c7 !important;
+}
+[data-theme="light"] .campaign-ward-item,
+.light-theme .campaign-ward-item {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+[data-theme="light"] .item-1w .cw-stt,
+.light-theme .item-1w .cw-stt { background: #fee2e2 !important; color: #dc2626 !important; }
+[data-theme="light"] .item-2w .cw-stt,
+.light-theme .item-2w .cw-stt { background: #e0f2fe !important; color: #0284c7 !important; }
+[data-theme="light"] #campaign-sheet-config-box,
+.light-theme #campaign-sheet-config-box {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
 }
 
 

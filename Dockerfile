@@ -20,6 +20,7 @@ COPY styles.css /usr/share/nginx/html/
 COPY sha256.min.js /usr/share/nginx/html/
 COPY auth.js /usr/share/nginx/html/
 COPY app.js /usr/share/nginx/html/
+COPY tv-dashboard.js /usr/share/nginx/html/
 COPY danang_districts.js /usr/share/nginx/html/
 COPY danang_facilities.js /usr/share/nginx/html/
 COPY danang_facilities.json /usr/share/nginx/html/

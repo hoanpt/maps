@@ -1546,7 +1546,11 @@ const cdcMacroService = {
       syncOdnFromGoogleSheet(false).catch(() => {});
 
       if (updatedAny) {
+        const prevSnap = this.lastPollSnapshot || this.getRealtimeSnapshot();
         this.recalculateMacroFromWards();
+        const currSnap = this.getRealtimeSnapshot();
+        this.lastPollSnapshot = currSnap;
+        this.lastPollDelta = this.computeDelta(prevSnap, currSnap);
         this.lastSyncTime = new Date();
         const timeStr = this.lastSyncTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
         const kpis = window.CDC_2026_MACRO_DATA?.kpis;
@@ -1558,6 +1562,9 @@ const cdcMacroService = {
           showNotification("Đã cập nhật thành công số liệu dịch tễ & Ổ dịch nhỏ SXH mới nhất!", "success");
         }
         updateGuestDashboard();
+        window.dispatchEvent(new CustomEvent("cdc:data-updated", {
+          detail: { source: "macro", snapshot: currSnap, delta: this.lastPollDelta, timestamp: this.lastSyncTime }
+        }));
       }
     } catch (err) {
       console.warn("Lỗi cập nhật dữ liệu trực tuyến CDC:", err);
@@ -1587,7 +1594,7 @@ const cdcMacroService = {
       const labels = cells.map(cell => cell && cell.v ? String(cell.v).trim().toUpperCase() : "");
       if (labels.some(l => l === "T1") && labels.some(l => l === "T10")) {
         colIndices = {};
-        for (let w = 1; w <= 50; w++) {
+        for (let w = 1; w <= 52; w++) {
           const found = labels.indexOf("T" + w);
           if (found !== -1) colIndices[w - 1] = found;
         }
@@ -1612,8 +1619,9 @@ const cdcMacroService = {
       if (!targetWard) continue;
       seen.add(wName);
 
-      const arr = Array(50).fill(0);
-      for (let i = 0; i < 50; i++) {
+      const maxWeeks = colIndices ? Math.max(50, ...Object.keys(colIndices).map(k => parseInt(k, 10) + 1)) : 50;
+      const arr = Array(maxWeeks).fill(0);
+      for (let i = 0; i < maxWeeks; i++) {
         const cPos = colIndices ? colIndices[i] : (i + 2);
         if (cPos === undefined) continue;
         const cell = r.c[cPos];
@@ -1707,6 +1715,120 @@ const cdcMacroService = {
     if (kpis.totalPopulation > 0) {
       kpis.incidenceRatePer100k = Number(((kpis.totalCases2026 / kpis.totalPopulation) * 100000).toFixed(1));
     }
+  },
+
+  getRealtimeSnapshot() {
+    const macro = window.CDC_2026_MACRO_DATA || {};
+    const kpis = macro.kpis || {};
+    const wards = Array.isArray(macro.wards) ? macro.wards : [];
+    const reportWk = macro.currentReportWeek || 49;
+
+    // Xác định tuần đang diễn tiến mới nhất (vd: Tuần 50 đang cập nhật realtime trên Google Sheet)
+    let ongoingWeekNum = reportWk;
+    let ongoingSxh = 0;
+    let ongoingTcm = 0;
+    let ongoingOdn = 0;
+    const wardUpdates = [];
+
+    for (let idx = 51; idx >= reportWk; idx--) {
+      let sSum = 0;
+      let tSum = 0;
+      let oSum = 0;
+      wards.forEach(w => {
+        sSum += (w.w_sxh && w.w_sxh[idx]) ? w.w_sxh[idx] : 0;
+        tSum += (w.w_tcm && w.w_tcm[idx]) ? w.w_tcm[idx] : 0;
+        oSum += (w.w_odn && w.w_odn[idx]) ? w.w_odn[idx] : 0;
+      });
+      if (sSum + tSum + oSum > 0) {
+        ongoingWeekNum = idx + 1;
+        ongoingSxh = sSum;
+        ongoingTcm = tSum;
+        ongoingOdn = oSum;
+        break;
+      }
+    }
+
+    if (ongoingWeekNum === reportWk) {
+      ongoingSxh = kpis.sxh?.thisWeek || 0;
+      ongoingTcm = kpis.tcm?.thisWeek || 0;
+      ongoingOdn = kpis.sxh?.odnThisWeek || 0;
+    }
+
+    wards.forEach(w => {
+      const ws = (w.w_sxh && w.w_sxh[ongoingWeekNum - 1]) || 0;
+      const wt = (w.w_tcm && w.w_tcm[ongoingWeekNum - 1]) || 0;
+      const wo = (w.w_odn && w.w_odn[ongoingWeekNum - 1]) || 0;
+      const prevSxh = ongoingWeekNum > 1 && w.w_sxh ? (w.w_sxh[ongoingWeekNum - 2] || 0) : 0;
+      if (ws + wt + wo > 0) {
+        wardUpdates.push({
+          ward: w.ward,
+          district: w.district,
+          sxh: ws,
+          tcm: wt,
+          odn: wo,
+          total: ws + wt,
+          prevSxh,
+          deltaSxh: ws - prevSxh
+        });
+      }
+    });
+    wardUpdates.sort((a, b) => b.total - a.total || b.odn - a.odn);
+
+    const odnList = window.state?.odnList || window.ODN_SXH_DATA || [];
+    const odnPending = odnList.filter(o => o.status === "PENDING").length;
+    const odnDone1 = odnList.filter(o => o.status === "DONE_1").length;
+    const odnDone2 = odnList.filter(o => o.status === "DONE_2").length;
+
+    return {
+      reportWeek: reportWk,
+      ongoingWeek: ongoingWeekNum,
+      totalCases2026: kpis.totalCases2026 || 0,
+      sxhTotal: kpis.sxh?.total2026 || 0,
+      sxhThisWeek: kpis.sxh?.thisWeek || 0,
+      sxhPrevWeek: kpis.sxh?.prevWeek || 0,
+      sxhOdnTotal: kpis.sxh?.odnTotal || 0,
+      sxhOdnThisWeek: kpis.sxh?.odnThisWeek || 0,
+      tcmTotal: kpis.tcm?.total2026 || 0,
+      tcmThisWeek: kpis.tcm?.thisWeek || 0,
+      tcmPrevWeek: kpis.tcm?.prevWeek || 0,
+      ongoingSxh,
+      ongoingTcm,
+      ongoingOdn,
+      ongoingTotal: ongoingSxh + ongoingTcm,
+      odnListCount: odnList.length,
+      odnPending,
+      odnDone1,
+      odnDone2,
+      wardUpdates,
+      capturedAt: new Date().toISOString()
+    };
+  },
+
+  computeDelta(prev, curr) {
+    if (!prev || !curr) return { hasChange: false, isSpike: false, reasons: [] };
+    const dTotal = (curr.totalCases2026 || 0) - (prev.totalCases2026 || 0);
+    const dSxhOngoing = (curr.ongoingSxh || 0) - (prev.ongoingSxh || 0);
+    const dTcmOngoing = (curr.ongoingTcm || 0) - (prev.ongoingTcm || 0);
+    const dOdnList = (curr.odnListCount || 0) - (prev.odnListCount || 0);
+    const dOdnTotal = (curr.sxhOdnTotal || 0) - (prev.sxhOdnTotal || 0);
+
+    const reasons = [];
+    if (dTotal > 0) reasons.push(`+${dTotal} ca tích lũy 2026`);
+    if (dSxhOngoing > 0) reasons.push(`+${dSxhOngoing} ca SXH tuần ${curr.ongoingWeek}`);
+    if (dTcmOngoing > 0) reasons.push(`+${dTcmOngoing} ca TCM tuần ${curr.ongoingWeek}`);
+    if (dOdnList > 0 || dOdnTotal > 0) reasons.push(`+${Math.max(dOdnList, dOdnTotal)} Ổ dịch nhỏ SXH mới`);
+
+    const hasChange = reasons.length > 0;
+    const isSpike = dTotal >= 5 || dSxhOngoing >= 5 || dTcmOngoing >= 3 || dOdnList >= 1 || dOdnTotal >= 1;
+    return {
+      hasChange,
+      isSpike,
+      dTotal,
+      dSxhOngoing,
+      dTcmOngoing,
+      dOdn: Math.max(dOdnList, dOdnTotal),
+      reasons
+    };
   }
 };
 window.cdcMacroService = cdcMacroService;
@@ -2228,6 +2350,9 @@ async function syncOdnFromGoogleSheet(isManual = false) {
       if (isManual && typeof showNotification === "function") {
         showNotification(`Đã đồng bộ ${parsed.length.toLocaleString("vi-VN")} Ổ dịch nhỏ SXH mới nhất từ Google Sheet!`, "success");
       }
+      window.dispatchEvent(new CustomEvent("cdc:data-updated", {
+        detail: { source: "odn", count: parsed.length, timestamp: new Date() }
+      }));
     }
   } catch (err) {
     console.warn("Lỗi đồng bộ ODN SXH:", err);
@@ -2496,6 +2621,7 @@ function getPriorityWardsMetrics(weekNum) {
   byCum.slice(0, 20).forEach(item => { item.isPriority20 = true; });
   return byCum;
 }
+window.getPriorityWardsMetrics = getPriorityWardsMetrics;
 
 function renderPriorityWardsTable() {
   const tbody = document.getElementById("priority-wards-tbody");

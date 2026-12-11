@@ -4747,3 +4747,157 @@ body.tv-mode-active {
   }
   .tv-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* ============================================================================
+   LEGEND PILLS ĐƯỜNG CONG SXH & BỨC TRANH TOÀN TP ĐÀ NẴNG
+   ============================================================================ */
+.legend-pills .pill-threshold .pill-line-dash {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2px dashed #a855f7;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.legend-pills .pill-2022 .pill-line {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  background: #ef4444;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.legend-pills .pill-2019 .pill-line {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  background: #38bdf8;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.exec-citywide-overview {
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+.citywide-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.7rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.citywide-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #38bdf8;
+  letter-spacing: 0.03em;
+}
+.citywide-sub {
+  font-size: 0.73rem;
+  color: #94a3b8;
+  margin-left: 8px;
+}
+
+.citywide-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+}
+@media (max-width: 1080px) {
+  .citywide-metrics-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .citywide-metrics-row { grid-template-columns: 1fr; }
+}
+
+.citywide-stat-card {
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.cw-stat-lbl { font-size: 0.7rem; color: #94a3b8; font-weight: 600; }
+.cw-stat-val { font-size: 1.25rem; font-weight: 800; color: #f8fafc; margin: 2px 0; }
+.cw-stat-val small { font-size: 0.76rem; font-weight: 600; opacity: 0.85; }
+.cw-stat-sub { font-size: 0.71rem; color: #cbd5e1; }
+.cw-split-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.2);
+  margin: 4px 0;
+}
+
+.cw-regions-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-bottom: 0.5rem;
+}
+.cw-regions-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 0.9rem;
+}
+@media (max-width: 1080px) {
+  .cw-regions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .cw-regions-grid { grid-template-columns: 1fr; }
+}
+.cw-reg-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cw-reg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.73rem;
+  gap: 6px;
+}
+.cw-reg-name { font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cw-reg-val { color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cw-reg-val small { font-size: 0.67rem; color: #94a3b8; }
+.cw-reg-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.cw-reg-bar > div { height: 100%; border-radius: 999px; }
+
+[data-theme="light"] .exec-citywide-overview,
+.light-theme .exec-citywide-overview {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+[data-theme="light"] .citywide-stat-card,
+.light-theme .citywide-stat-card {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+[data-theme="light"] .cw-stat-val,
+[data-theme="light"] .cw-reg-name,
+[data-theme="light"] .cw-regions-title,
+.light-theme .cw-stat-val,
+.light-theme .cw-reg-name,
+.light-theme .cw-regions-title { color: #0f172a; }
+[data-theme="light"] .cw-stat-sub,
+[data-theme="light"] .cw-reg-val,
+.light-theme .cw-stat-sub,
+.light-theme .cw-reg-val { color: #334155; }

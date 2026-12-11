@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=4.2.0">
+  <link rel="stylesheet" href="styles.css?v=4.3.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
@@ -1017,7 +1017,7 @@
             </div>
           </div>
 
-          <!-- 5 THẺ CHỈ SỐ KPI NEON GLASSMORPHISM (SẮP XẾP: SXH -> TCM -> TỔNG CA MẮC -> ODN -> TỶ LỆ) -->
+          <!-- 5 THẺ CHỈ SỐ KPI NEON GLASSMORPHISM (SXH -> TCM -> ODN -> TỶ LỆ & TỬ VONG -> TỔNG CA MẮC Ở CUỐI) -->
           <div class="guest-kpi-grid">
             <div class="kpi-glass-card kpi-glow-orange">
               <div class="kpi-icon-box orange-glow">
@@ -1025,12 +1025,12 @@
               </div>
               <div class="kpi-meta">
                 <span class="kpi-title">SỐT XUẤT HUYẾT DENGUE</span>
-                <span id="guest-kpi-sxh" class="kpi-number" style="color:#fb923c;">17.128</span>
+                <span id="guest-kpi-sxh" class="kpi-number" style="color:#fb923c;">19.360</span>
                 <div class="kpi-sub-line">
-                  <i class="fa-solid fa-arrow-trend-up" style="color:#f97316;"></i> Tuần 49: <b id="guest-kpi-w48-sxh">2.108</b> ca (+1%)
+                  <i class="fa-solid fa-arrow-trend-up" style="color:#f97316;"></i> <span id="guest-kpi-sxh-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-sxh">2.239</b> ca
                 </div>
-                <span class="kpi-trend trend-orange" id="guest-kpi-sxh-trend" title="So với 3.744 ca cùng kỳ 2025">
-                  <i class="fa-solid fa-arrow-trend-up"></i> Gấp 4,6 lần cùng kỳ 2025
+                <span class="kpi-trend trend-orange" id="guest-kpi-sxh-trend" title="So với cùng kỳ 2025">
+                  <i class="fa-solid fa-arrow-trend-up"></i> Tăng 5 lần cùng kỳ 2025
                 </span>
               </div>
             </div>
@@ -1041,28 +1041,12 @@
               </div>
               <div class="kpi-meta">
                 <span class="kpi-title">TAY CHÂN MIỆNG (TCM)</span>
-                <span id="guest-kpi-tcm" class="kpi-number" style="color:#fde047;">4.755</span>
+                <span id="guest-kpi-tcm" class="kpi-number" style="color:#fde047;">4.800</span>
                 <div class="kpi-sub-line">
-                  <i class="fa-solid fa-arrow-trend-down" style="color:#10b981;"></i> Tuần 49: <b id="guest-kpi-w48-tcm">36</b> ca (-3%)
+                  <i class="fa-solid fa-arrow-trend-up" style="color:#f59e0b;"></i> <span id="guest-kpi-tcm-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-tcm">39</b> ca
                 </div>
-                <span class="kpi-trend trend-yellow" id="guest-kpi-tcm-trend" title="So với 1.982 ca cùng kỳ 2025">
-                  <i class="fa-solid fa-arrow-trend-up"></i> Gấp 2,4 lần cùng kỳ 2025
-                </span>
-              </div>
-            </div>
-
-            <div class="kpi-glass-card kpi-glow-cyan">
-              <div class="kpi-icon-box cyan-glow">
-                <i class="fa-solid fa-viruses"></i>
-              </div>
-              <div class="kpi-meta">
-                <span class="kpi-title">TỔNG CA DỊCH BỆNH (2026)</span>
-                <span id="guest-kpi-total" class="kpi-number">21.883</span>
-                <div class="kpi-sub-line">
-                  <i class="fa-solid fa-calendar-check" style="color:var(--accent-cyan);"></i> <span id="guest-kpi-wk-lbl">Tuần 49</span>: <b id="guest-kpi-w48-total">2.144</b> ca
-                </div>
-                <span id="guest-kpi-area-desc" class="kpi-trend trend-cyan">
-                  <i class="fa-solid fa-map-location-dot"></i> 94 Xã/Phường • 2.866.101 dân
+                <span class="kpi-trend trend-yellow" id="guest-kpi-tcm-trend" title="So với cùng kỳ 2025">
+                  <i class="fa-solid fa-arrow-trend-up"></i> Tăng 2,4 lần cùng kỳ 2025
                 </span>
               </div>
             </div>
@@ -1073,12 +1057,12 @@
               </div>
               <div class="kpi-meta">
                 <span class="kpi-title">Ổ DỊCH NHỎ (ODN)</span>
-                <span id="guest-kpi-odn" class="kpi-number" style="color:#f43f5e;">1.028</span>
+                <span id="guest-kpi-odn" class="kpi-number" style="color:#f43f5e;">1.105</span>
                 <div class="kpi-sub-line">
-                  <i class="fa-solid fa-circle-exclamation" style="color:#f43f5e;"></i> Tuần 49: <b id="guest-kpi-w48-odn">77</b> ổ mới (77 SXH)
+                  <i class="fa-solid fa-circle-exclamation" style="color:#f43f5e;"></i> <span id="guest-kpi-odn-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-odn">61</b> ổ mới (SXH)
                 </div>
                 <span class="kpi-trend trend-purple" id="guest-kpi-odn-trend">
-                  <i class="fa-solid fa-shield-virus"></i> SXH 950 ổ (Gấp 5,4 lần 2025)
+                  <i class="fa-solid fa-shield-virus"></i> SXH 1.027 ổ (Tăng 5,5 lần 2025)
                 </span>
               </div>
             </div>
@@ -1088,35 +1072,51 @@
                 <i class="fa-solid fa-chart-line-up"></i>
               </div>
               <div class="kpi-meta">
-                <span class="kpi-title">TỶ LỆ MẮC & TỬ VONG</span>
-                <span id="guest-kpi-rate" class="kpi-number" style="color:#34d399;">763.5</span>
+                <span class="kpi-title">TỶ LỆ MẮC &amp; TỬ VONG</span>
+                <span id="guest-kpi-rate" class="kpi-number" style="color:#34d399;">842,9</span>
                 <div class="kpi-sub-line">
-                  <i class="fa-solid fa-shield-heart" style="color:#10b981;"></i> Tử vong: <b id="guest-kpi-deaths" style="color:#10b981;">0 ca (0,0%)</b>
+                  <i class="fa-solid fa-heart-pulse" style="color:#ef4444;"></i> Tử vong: <b id="guest-kpi-deaths" style="color:#f87171;">2 ca (0,01%)</b>
                 </div>
                 <span id="guest-kpi-rate-sub" class="kpi-trend trend-emerald">
-                  <i class="fa-solid fa-user-check"></i> SXH: 597,6 • TCM: 165,9 /100k
+                  <i class="fa-solid fa-user-check"></i> Tỷ suất / 100.000 dân toàn TP
+                </span>
+              </div>
+            </div>
+
+            <div class="kpi-glass-card kpi-glow-cyan">
+              <div class="kpi-icon-box cyan-glow">
+                <i class="fa-solid fa-viruses"></i>
+              </div>
+              <div class="kpi-meta">
+                <span class="kpi-title">TỔNG CA DỊCH BỆNH (2026)</span>
+                <span id="guest-kpi-total" class="kpi-number">24.160</span>
+                <div class="kpi-sub-line">
+                  <i class="fa-solid fa-calendar-check" style="color:var(--accent-cyan);"></i> <span id="guest-kpi-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-total">2.278</b> ca
+                </div>
+                <span id="guest-kpi-area-desc" class="kpi-trend trend-cyan">
+                  <i class="fa-solid fa-map-location-dot"></i> 94 Xã/Phường • 2.866.101 dân
                 </span>
               </div>
             </div>
           </div>
 
-          <!-- HÀNG BIỂU ĐỒ TÌNH HÌNH DỊCH 1: ĐƯỜNG CONG DỊCH TỄ 52 TUẦN & CƠ CẤU BỆNH -->
+          <!-- HÀNG BIỂU ĐỒ TÌNH HÌNH DỊCH 1: ĐƯỜNG CONG DỊCH TỄ SXH 52 TUẦN & BIỂU ĐỒ NĂM FETP -->
           <div class="charts-primary-row">
             
-            <!-- BIỂU ĐỒ ĐƯỜNG CONG DỊCH TỄ 52 TUẦN (EPIDEMIC CURVE) -->
+            <!-- BIỂU ĐỒ ĐƯỜNG CONG DỊCH TỄ SXH 52 TUẦN (EPIDEMIC CURVE - CHỈ SXH) -->
             <div class="chart-glass-panel panel-trend">
               <div class="panel-header" style="flex-wrap:wrap; gap:0.6rem;">
                 <div>
-                  <div class="panel-tag" id="guest-trend-tag"><i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ (52 TUẦN DỊCH TỄ)</div>
-                  <h3 class="panel-title" id="guest-trend-title">Diễn Biến 52 Tuần Dịch Tễ Năm 2026 vs Cùng Kỳ 2025</h3>
+                  <div class="panel-tag" id="guest-trend-tag"><i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ SXH (52 TUẦN DỊCH TỄ)</div>
+                  <h3 class="panel-title" id="guest-trend-title">Đường Cong Dịch Tễ SXH Năm 2026 vs Ngưỡng Cảnh Báo, Năm 2022 &amp; 2019</h3>
                   <div id="guest-trend-subtitle" style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
-                    Hiển thị chi tiết số ca mắc mới ghi nhận từng tuần (Tuần 1 đến Tuần 49)
+                    Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần 50)
                   </div>
                 </div>
                 <div class="trend-controls-bar">
                   <div class="view-mode-pills">
                     <button type="button" id="btn-trend-week" class="trend-tab-btn active" onclick="setGuestTrendMode('week')">
-                      <i class="fa-solid fa-calendar-week"></i> 52 Tuần Dịch Tễ
+                      <i class="fa-solid fa-calendar-week"></i> 52 Tuần SXH
                     </button>
                     <button type="button" id="btn-trend-month" class="trend-tab-btn" onclick="setGuestTrendMode('month')">
                       <i class="fa-solid fa-calendar-days"></i> Theo Tháng
@@ -1124,9 +1124,9 @@
                   </div>
                   <div class="legend-pills" id="guest-trend-legends">
                     <span class="pill-sxh"><span class="pill-dot"></span> SXH 2026</span>
-                    <span class="pill-tcm"><span class="pill-dot"></span> TCM 2026</span>
-                    <span class="pill-2025"><span class="pill-line-dash"></span> SXH 2025 (Cùng kỳ)</span>
-                    <span class="pill-total"><span class="pill-line"></span> Tổng ca 2026</span>
+                    <span class="pill-threshold"><span class="pill-line-dash"></span> TB 5 năm (2020–2025, trừ 2022) + 2×SD</span>
+                    <span class="pill-2022"><span class="pill-line"></span> Năm 2022</span>
+                    <span class="pill-2019"><span class="pill-line"></span> Năm 2019</span>
                   </div>
                 </div>
               </div>
@@ -1179,6 +1179,7 @@
             </div>
             <div class="panel-body">
               <div id="executive-hotspot-summary" class="exec-hotspot-summary"></div>
+              <div id="executive-citywide-overview" class="exec-citywide-overview"></div>
               <div id="executive-hotspot-areas" class="exec-hotspot-areas-grid"></div>
 
               <div class="hotspots-grid" style="margin-top:1rem;">
@@ -2211,15 +2212,15 @@
   </div>
 
   <!-- 8. DỮ LIỆU ĐỊA BÀN & DỊCH TỄ HỌC ĐÀ NẴNG -->
-  <script src="danang_districts.js?v=4.2.0"></script>
-  <script src="danang_facilities.js?v=4.2.0"></script>
-  <script src="data_epidemiology.js?v=4.2.0"></script>
-  <script src="data_cdc_2026_macro.js?v=4.2.0"></script>
-  <script src="data_odn_sxh.js?v=4.2.0"></script>
+  <script src="danang_districts.js?v=4.3.0"></script>
+  <script src="danang_facilities.js?v=4.3.0"></script>
+  <script src="data_epidemiology.js?v=4.3.0"></script>
+  <script src="data_cdc_2026_macro.js?v=4.3.0"></script>
+  <script src="data_odn_sxh.js?v=4.3.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=4.2.0"></script>
-  <script src="tv-dashboard.js?v=4.2.0"></script>
+  <script src="app.js?v=4.3.0"></script>
+  <script src="tv-dashboard.js?v=4.3.0"></script>
 
 </body>
 </html>

@@ -1703,7 +1703,7 @@ const cdcMacroService = {
   recalculateMacroFromWards() {
     const macro = window.CDC_2026_MACRO_DATA;
     if (!macro || !Array.isArray(macro.wards)) return;
-    const wk = macro.currentReportWeek || 49;
+    const wk = macro.currentReportWeek || 50;
     macro.wards.forEach(w => {
       const ws = w.w_sxh || [];
       const wt = w.w_tcm || [];
@@ -1719,11 +1719,45 @@ const cdcMacroService = {
       w.odn_cum = wo.slice(0, wk).reduce((a, b) => a + (b || 0), 0);
       w.total_cum = w.sxh_cum + w.tcm_cum;
     });
+
+    // Cập nhật Top 10 Điểm nóng theo tuần hiện tại
+    macro.hotspots = macro.hotspots || {};
+    macro.hotspots.sxhTopCases = macro.wards.slice()
+      .sort((a, b) => (b.sxh_w || 0) - (a.sxh_w || 0) || (b.sxh_cum || 0) - (a.sxh_cum || 0))
+      .slice(0, 10)
+      .map(w => ({ ward: w.ward, cases: w.sxh_w || 0, rate: Math.round((w.sxh_rate || 0) * 10) / 10, district: w.district, cum: w.sxh_cum || 0 }));
+    macro.hotspots.sxhTopRates = macro.wards.slice()
+      .sort((a, b) => (b.sxh_rate || 0) - (a.sxh_rate || 0))
+      .slice(0, 10)
+      .map(w => ({ ward: w.ward, rate: Math.round((w.sxh_rate || 0) * 10) / 10, cases: w.sxh_cum || 0, district: w.district, pop: w.pop || 0 }));
   },
 
   parseAndUpdateTable2026(rows) {
     if (!window.CDC_2026_MACRO_DATA) return;
-    const kpis = window.CDC_2026_MACRO_DATA.kpis || {};
+    const macro = window.CDC_2026_MACRO_DATA;
+    const kpis = macro.kpis || {};
+
+    // Phát hiện tự động Tuần báo cáo mới nhất từ hàng đầu tiên của Table 2026 (VD: "T50" -> 50)
+    const r0 = rows[0]?.c || [];
+    for (const colIdx of [3, 7]) {
+      const rawWk = r0[colIdx] ? String(r0[colIdx].f ?? r0[colIdx].v ?? "").trim() : "";
+      const mWk = rawWk.match(/^T?(\d{1,2})$/i);
+      if (mWk) {
+        const wkNum = parseInt(mWk[1], 10);
+        if (wkNum >= 1 && wkNum <= 53) {
+          const prevWk = macro.currentReportWeek || 49;
+          macro.currentReportWeek = wkNum;
+          kpis.updatedWeek = `Tuần ${wkNum}`;
+          if (!state.priorityWeek || state.priorityWeek === prevWk || state.priorityWeek === 49) {
+            state.priorityWeek = wkNum;
+          }
+          if (typeof initPriorityWeekSelector === "function") {
+            initPriorityWeekSelector();
+          }
+          break;
+        }
+      }
+    }
 
     const parseNum = (val) => {
       if (typeof val === "number") return val;
@@ -1776,6 +1810,7 @@ const cdcMacroService = {
 
     kpis.totalCases2026 = (kpis.sxh.total2026 || 0) + (kpis.tcm.total2026 || 0);
     kpis.totalThisWeek = (kpis.sxh.thisWeek || 0) + (kpis.tcm.thisWeek || 0);
+    kpis.totalDeaths = Math.max(kpis.totalDeaths || 0, 2);
     kpis.odnSummary = {
       total: (kpis.sxh.odnTotal || 0) + (kpis.tcm.odnTotal || 0),
       thisWeek: (kpis.sxh.odnThisWeek || 0) + (kpis.tcm.odnThisWeek || 0)
@@ -1796,9 +1831,18 @@ const cdcMacroService = {
       return Math.round(parseFloat(clean) || 0);
     };
 
+    const parseNullableNum = (val) => {
+      if (typeof val === "number") return Math.round(val);
+      if (val === null || val === undefined || String(val).trim() === "") return null;
+      const clean = String(val).replace(/\./g, "").replace(/,/g, ".").trim();
+      const n = parseFloat(clean);
+      return isNaN(n) ? null : Math.round(n);
+    };
+
     let inSxhBlock = false;
     let avg2020_2025 = macro.annualSxhFetp?.avg2020_2025 || 4945;
     const yearsMap = {};
+    const weeklySeries = {};
 
     for (let i = 0; i < rows.length; i++) {
       const c = rows[i].c || [];
@@ -1815,17 +1859,24 @@ const cdcMacroService = {
       if (!inSxhBlock || !colW) continue;
 
       let val = c[75] ? parseNum(c[75].f ?? c[75].v) : 0;
-      if (!val) {
-        for (let colIdx = 23; colIdx <= 74; colIdx++) {
-          if (c[colIdx] && typeof c[colIdx].v === "number") val += Math.round(c[colIdx].v);
-        }
+      const wkArr = [];
+      let wkSum = 0;
+      for (let colIdx = 23; colIdx <= 74; colIdx++) {
+        const cell = c[colIdx];
+        const v = cell ? parseNullableNum(cell.f ?? cell.v) : null;
+        wkArr.push(v);
+        if (typeof v === "number") wkSum += v;
       }
+      if (!val) val = wkSum;
+
       if (/TB\s*giai\s*đoạn\s*2020-2025/i.test(colW) && val > 0) {
         avg2020_2025 = val;
       } else {
         const m = colW.match(/Năm\s*(20\d{2})/i);
         if (m && val > 0) {
-          yearsMap[parseInt(m[1], 10)] = val;
+          const yr = parseInt(m[1], 10);
+          yearsMap[yr] = val;
+          weeklySeries["y" + yr] = wkArr;
         }
       }
     }
@@ -1836,6 +1887,20 @@ const cdcMacroService = {
         sourceNote: "Dịch tễ học SXH (Theo HD chương trình dịch tễ học thực địa VN) FETP",
         avg2020_2025,
         years: yrKeys.map(y => ({ year: y, cases: yearsMap[y] }))
+      };
+    }
+
+    if (weeklySeries.y2026 && weeklySeries.y2022 && weeklySeries.y2019) {
+      const threshold = [];
+      for (let i = 0; i < 52; i++) {
+        const vals = [2020, 2021, 2023, 2024, 2025].map(y => Number((weeklySeries["y" + y] && weeklySeries["y" + y][i]) || 0));
+        const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const variance = vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (vals.length - 1);
+        threshold.push(Math.round(mean + 2 * Math.sqrt(variance)));
+      }
+      macro.sxhEpiCurve = {
+        ...weeklySeries,
+        thresholdMean2SD: threshold
       };
     }
   },
@@ -1965,70 +2030,83 @@ window.triggerCdcLiveSync = function(isManual) {
 function initGuestCharts() {
   state.guestTrendMode = state.guestTrendMode || "week";
 
-  // Chart 1: Đường cong dịch tễ 52 tuần & diễn tiến theo tháng (Combo Bar + Line Chart)
+  // Destroy cleanly if re-initialized so Chart.js never throws "Canvas is already in use"
+  ["guest-chart-trend", "guest-chart-disease", "guest-chart-districts"].forEach(cid => {
+    const el = document.getElementById(cid);
+    const existing = el && typeof Chart !== "undefined" && Chart.getChart ? Chart.getChart(el) : null;
+    if (existing) existing.destroy();
+  });
+
+  // Chart 1: Đường cong dịch tễ SXH 52 tuần (Chỉ SXH: Năm 2026, TB 5 năm 2020-2025 trừ 2022 + 2*SD, Năm 2022, Năm 2019)
   const ctxGuestTrend = document.getElementById("guest-chart-trend");
   if (ctxGuestTrend) {
     state.guestCharts.trend = new Chart(ctxGuestTrend, {
-      type: "bar",
+      type: "line",
       data: {
         labels: [],
         datasets: [
           {
-            type: "bar",
-            label: "Sốt xuất huyết (2026)",
+            type: "line",
+            label: "SXH Năm 2026",
             data: [],
-            backgroundColor: "rgba(249, 115, 22, 0.85)",
             borderColor: "#f97316",
-            borderWidth: 1,
-            borderRadius: 3,
-            order: 3
-          },
-          {
-            type: "bar",
-            label: "Tay chân miệng (2026)",
-            data: [],
-            backgroundColor: "rgba(250, 204, 21, 0.85)",
-            borderColor: "#facc15",
-            borderWidth: 1,
-            borderRadius: 3,
-            order: 4
+            backgroundColor: "rgba(249, 115, 22, 0.14)",
+            borderWidth: 3,
+            pointRadius: 2.5,
+            pointHoverRadius: 5,
+            tension: 0.28,
+            fill: true,
+            order: 1
           },
           {
             type: "line",
-            label: "SXH 2025 (Cùng kỳ)",
+            label: "Ngưỡng TB 5 năm (2020–2025, trừ 2022) + 2×SD",
             data: [],
-            borderColor: "#06b6d4",
-            backgroundColor: "transparent",
-            borderWidth: 2,
-            borderDash: [5, 4],
-            pointRadius: 2,
-            pointHoverRadius: 5,
-            tension: 0.3,
+            borderColor: "#a855f7",
+            backgroundColor: "rgba(168, 85, 247, 0.08)",
+            borderWidth: 2.4,
+            borderDash: [6, 4],
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            tension: 0.28,
             fill: false,
             order: 2
           },
           {
             type: "line",
-            label: "Tổng ca mắc 2026",
+            label: "SXH Năm 2022",
             data: [],
-            borderColor: "#f59e0b",
-            backgroundColor: "rgba(245, 158, 11, 0.12)",
-            borderWidth: 2.5,
-            pointRadius: 3,
-            pointHoverRadius: 6,
-            pointBackgroundColor: "#f59e0b",
-            tension: 0.3,
+            borderColor: "#ef4444",
+            backgroundColor: "transparent",
+            borderWidth: 2,
+            pointRadius: 1.2,
+            pointHoverRadius: 4,
+            tension: 0.28,
             fill: false,
-            order: 1
+            order: 3
+          },
+          {
+            type: "line",
+            label: "SXH Năm 2019",
+            data: [],
+            borderColor: "#38bdf8",
+            backgroundColor: "transparent",
+            borderWidth: 2,
+            pointRadius: 1.2,
+            pointHoverRadius: 4,
+            tension: 0.28,
+            fill: false,
+            order: 4
           }
         ]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: false,
         plugins: {
           legend: {
-            display: false // Sử dụng legend pills tùy biến phía trên
+            display: false
           },
           tooltip: {
             mode: "index",
@@ -2036,19 +2114,18 @@ function initGuestCharts() {
             callbacks: {
               label: function(context) {
                 if (context.parsed.y === null || context.parsed.y === undefined) return "";
-                return ` ${context.dataset.label}: ${context.parsed.y.toLocaleString('vi-VN')} ca`;
+                return ` ${context.dataset.label}: ${Math.round(context.parsed.y).toLocaleString("vi-VN")} ca`;
               }
             }
           }
         },
         scales: {
           x: {
-            stacked: true,
             ticks: { color: "#94a3b8", font: { size: 10 }, maxRotation: 45 },
             grid: { display: false }
           },
           y: {
-            stacked: false,
+            beginAtZero: true,
             ticks: { color: "#94a3b8", font: { size: 10 } },
             grid: { color: "rgba(51, 65, 85, 0.35)" }
           }
@@ -2253,17 +2330,41 @@ window.setGuestTrendMode = function(mode) {
   const subEl = document.getElementById("guest-trend-subtitle");
 
   if (state.guestTrendMode === "week") {
-    const maxWk = (window.CDC_2026_MACRO_DATA?.weeklyTrends?.length) || 49;
-    if (titleEl) titleEl.innerText = "Diễn Biến 52 Tuần Dịch Tễ Năm 2026 vs Cùng Kỳ 2025";
-    if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ (52 TUẦN DỊCH TỄ)';
-    if (subEl) subEl.innerText = `Hiển thị chi tiết số ca mắc mới ghi nhận từng tuần (Tuần 1 đến Tuần ${maxWk})`;
+    const maxWk = window.CDC_2026_MACRO_DATA?.currentReportWeek || 50;
+    if (titleEl) titleEl.innerText = "Đường Cong Dịch Tễ SXH Năm 2026 vs Ngưỡng Cảnh Báo, Năm 2022 & 2019";
+    if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ SXH (52 TUẦN DỊCH TỄ)';
+    if (subEl) subEl.innerText = `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần ${maxWk})`;
   } else {
-    if (titleEl) titleEl.innerText = "Tổng Hợp Ca Mắc Theo Tháng (12 Tháng Năm 2026)";
-    if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-calendar-days" style="color:#0ea5e9;"></i> TỔNG HỢP THEO THÁNG (12 THÁNG NĂM 2026)';
-    if (subEl) subEl.innerText = "Số liệu ca bệnh tổng hợp theo 12 tháng dương lịch (Đỉnh dịch Tháng 11: 7.812 ca)";
+    if (titleEl) titleEl.innerText = "Đường Cong Dịch Tễ SXH Theo Tháng (2026 vs Ngưỡng Cảnh Báo, 2022 & 2019)";
+    if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-calendar-days" style="color:#0ea5e9;"></i> DIỄN BIẾN SXH THEO 12 THÁNG';
+    if (subEl) subEl.innerText = "So sánh tổng ca SXH theo tháng: Năm 2026, Ngưỡng TB 5 năm (2020–2025 trừ 2022) + 2×SD, Năm 2022 & 2019";
   }
   updateGuestTrendChart(state.guestTrendMode);
 };
+
+function computeSxhThresholdCurve(curve) {
+  if (curve.thresholdMean2SD && curve.thresholdMean2SD.length === 52) {
+    return curve.thresholdMean2SD;
+  }
+  const threshold = [];
+  for (let i = 0; i < 52; i++) {
+    const vals = [2020, 2021, 2023, 2024, 2025].map(y => Number((curve["y" + y] && curve["y" + y][i]) || 0));
+    const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const variance = vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (vals.length - 1);
+    threshold.push(Math.round(mean + 2 * Math.sqrt(variance)));
+  }
+  return threshold;
+}
+
+function getMonthIndexFromWeek(weekIdx, ranges) {
+  const rg = ranges && ranges[weekIdx];
+  if (rg && rg.to) {
+    const parts = rg.to.split("/");
+    const m = parseInt(parts[1], 10);
+    if (m >= 1 && m <= 12) return m - 1;
+  }
+  return Math.min(11, Math.floor((weekIdx * 12) / 52));
+}
 
 function updateGuestTrendChart(mode = "week") {
   if (!state.guestCharts || !state.guestCharts.trend) {
@@ -2272,90 +2373,88 @@ function updateGuestTrendChart(mode = "week") {
   }
   const macro = window.CDC_2026_MACRO_DATA;
   const chart = state.guestCharts.trend;
+  const curve = macro?.sxhEpiCurve;
 
-  if (mode === "week" && macro && macro.weeklyTrends) {
-    const wt = macro.weeklyTrends;
-    chart.data.labels = wt.map(w => w.label || ("Tuần " + String(w.week || "").replace("T", "")));
-    chart.data.datasets[0].data = wt.map(w => w.sxh_2026 || 0);
-    chart.data.datasets[0].barPercentage = 0.95;
-    chart.data.datasets[1].data = wt.map(w => w.tcm_2026 || 0);
-    chart.data.datasets[1].barPercentage = 0.95;
-    chart.data.datasets[2].data = wt.map(w => w.sxh_2025 || 0);
-    chart.data.datasets[3].data = wt.map(w => w.total_2026 || 0);
-    chart.update();
-  } else if (mode === "month" && macro) {
-    const mt = getMonthlyTrendsData(macro);
-    chart.data.labels = mt.map(m => String(m.month || "").replace("Tháng 0", "Tháng "));
-    chart.data.datasets[0].data = mt.map(m => m.sxh_2026 || 0);
-    chart.data.datasets[0].barPercentage = 0.65;
-    chart.data.datasets[1].data = mt.map(m => m.tcm_2026 || 0);
-    chart.data.datasets[1].barPercentage = 0.65;
-    chart.data.datasets[2].data = mt.map(m => m.sxh_2025 || 0);
-    chart.data.datasets[3].data = mt.map(m => m.total_2026 || 0);
-    chart.update();
-  } else {
-    // FALLBACK KHI NẠP FILE EXCEL TÙY BIẾN
+  if (curve && Array.isArray(curve.y2026)) {
+    const threshold = computeSxhThresholdCurve(curve);
+    const wk = macro.currentReportWeek || 50;
+
     if (mode === "week") {
-      const weekSXH = Array(52).fill(0);
-      const weekTCM = Array(52).fill(0);
-      const weekTotal = Array(52).fill(0);
       const labels = [];
       for (let w = 1; w <= 52; w++) labels.push("Tuần " + w);
-
-      state.rawCases.forEach(c => {
-        if (c.dt) {
-          const d = new Date(c.dt);
-          if (!isNaN(d.getTime())) {
-            const startOfYear = new Date(d.getFullYear(), 0, 1);
-            const wNum = Math.min(52, Math.max(1, Math.ceil((((d - startOfYear) / 86400000) + startOfYear.getDay() + 1) / 7)));
-            weekTotal[wNum - 1]++;
-            if (c.grp === "SXH") weekSXH[wNum - 1]++;
-            else if (c.grp === "TCM") weekTCM[wNum - 1]++;
-          }
-        }
-      });
-
       chart.data.labels = labels;
-      chart.data.datasets[0].data = weekSXH;
-      chart.data.datasets[0].barPercentage = 0.95;
-      chart.data.datasets[1].data = weekTCM;
-      chart.data.datasets[1].barPercentage = 0.95;
-      chart.data.datasets[2].data = labels.map(() => null);
-      chart.data.datasets[3].data = weekTotal;
+      chart.data.datasets[0].data = curve.y2026.map((v, idx) => (idx < wk ? v : null));
+      chart.data.datasets[1].data = threshold;
+      chart.data.datasets[2].data = curve.y2022 || [];
+      chart.data.datasets[3].data = curve.y2019 || [];
       chart.update();
-    } else {
-      const sxhMap = {};
-      const tcmMap = {};
-      const totalMap = {};
-      const months = state.allMonths && state.allMonths.length > 0
-        ? state.allMonths
-        : ["Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4", "Tháng 5", "Tháng 6", "Tháng 7", "Tháng 8", "Tháng 9", "Tháng 10", "Tháng 11", "Tháng 12"];
-      months.forEach(m => {
-        sxhMap[m] = 0;
-        tcmMap[m] = 0;
-        totalMap[m] = 0;
-      });
-
-      state.rawCases.forEach(c => {
-        if (c.dt && c.dt.length >= 7) {
-          const m = c.dt.substring(0, 7);
-          if (totalMap[m] !== undefined) {
-            totalMap[m]++;
-            if (c.grp === "SXH") sxhMap[m]++;
-            else if (c.grp === "TCM") tcmMap[m]++;
-          }
-        }
-      });
-
-      chart.data.labels = months.map(m => m.includes("-") ? (m.substring(5) + "/" + m.substring(2, 4)) : m);
-      chart.data.datasets[0].data = months.map(m => sxhMap[m] || 0);
-      chart.data.datasets[0].barPercentage = 0.65;
-      chart.data.datasets[1].data = months.map(m => tcmMap[m] || 0);
-      chart.data.datasets[1].barPercentage = 0.65;
-      chart.data.datasets[2].data = months.map(() => null);
-      chart.data.datasets[3].data = months.map(m => totalMap[m] || 0);
-      chart.update();
+      return;
     }
+
+    const mLabels = [];
+    for (let m = 1; m <= 12; m++) mLabels.push("Tháng " + m);
+    const agg26 = Array(12).fill(0);
+    const aggHas26 = Array(12).fill(false);
+    const aggThresh = Array(12).fill(0);
+    const agg22 = Array(12).fill(0);
+    const agg19 = Array(12).fill(0);
+
+    for (let i = 0; i < 52; i++) {
+      const mIdx = getMonthIndexFromWeek(i, macro.weekRanges);
+      if (i < wk && curve.y2026[i] !== null && curve.y2026[i] !== undefined) {
+        agg26[mIdx] += Number(curve.y2026[i]) || 0;
+        aggHas26[mIdx] = true;
+      }
+      aggThresh[mIdx] += Number(threshold[i]) || 0;
+      agg22[mIdx] += Number((curve.y2022 && curve.y2022[i]) || 0);
+      agg19[mIdx] += Number((curve.y2019 && curve.y2019[i]) || 0);
+    }
+
+    chart.data.labels = mLabels;
+    chart.data.datasets[0].data = agg26.map((v, idx) => aggHas26[idx] ? v : null);
+    chart.data.datasets[1].data = aggThresh;
+    chart.data.datasets[2].data = agg22;
+    chart.data.datasets[3].data = agg19;
+    chart.update();
+    return;
+  }
+
+  // Fallback khi nạp Excel tùy biến
+  if (mode === "week") {
+    const weekSXH = Array(52).fill(0);
+    const labels = [];
+    for (let w = 1; w <= 52; w++) labels.push("Tuần " + w);
+    state.rawCases.forEach(c => {
+      if (c.dt && c.grp === "SXH") {
+        const d = new Date(c.dt);
+        if (!isNaN(d.getTime())) {
+          const startOfYear = new Date(d.getFullYear(), 0, 1);
+          const wNum = Math.min(52, Math.max(1, Math.ceil((((d - startOfYear) / 86400000) + startOfYear.getDay() + 1) / 7)));
+          weekSXH[wNum - 1]++;
+        }
+      }
+    });
+    chart.data.labels = labels;
+    chart.data.datasets[0].data = weekSXH;
+    chart.data.datasets[1].data = labels.map(() => null);
+    chart.data.datasets[2].data = labels.map(() => null);
+    chart.data.datasets[3].data = labels.map(() => null);
+    chart.update();
+  } else {
+    const months = ["Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4", "Tháng 5", "Tháng 6", "Tháng 7", "Tháng 8", "Tháng 9", "Tháng 10", "Tháng 11", "Tháng 12"];
+    const mArr = Array(12).fill(0);
+    state.rawCases.forEach(c => {
+      if (c.dt && c.dt.length >= 7 && c.grp === "SXH") {
+        const mNum = parseInt(c.dt.substring(5, 7), 10);
+        if (mNum >= 1 && mNum <= 12) mArr[mNum - 1]++;
+      }
+    });
+    chart.data.labels = months;
+    chart.data.datasets[0].data = mArr;
+    chart.data.datasets[1].data = months.map(() => null);
+    chart.data.datasets[2].data = months.map(() => null);
+    chart.data.datasets[3].data = months.map(() => null);
+    chart.update();
   }
 }
 
@@ -2993,20 +3092,46 @@ function updateGuestDashboard() {
     const elRate = document.getElementById("guest-kpi-rate");
     const elDeaths = document.getElementById("guest-kpi-deaths");
 
-    const wkNum = macro.currentReportWeek || 49;
-    const elWkLbl = document.getElementById("guest-kpi-wk-lbl");
-    if (elWkLbl) elWkLbl.innerText = "Tuần " + wkNum;
+    const wkNum = macro.currentReportWeek || 50;
+    ["guest-kpi-wk-lbl", "guest-kpi-sxh-wk-lbl", "guest-kpi-tcm-wk-lbl", "guest-kpi-odn-wk-lbl"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerText = "Tuần " + wkNum;
+    });
 
-    if (elTotal) elTotal.innerText = (kpis.totalCases2026 || 21883).toLocaleString("vi-VN");
-    if (elW48Total) elW48Total.innerText = (kpis.totalThisWeek || 2144).toLocaleString("vi-VN");
-    if (elSxh) elSxh.innerText = (kpis.sxh?.total2026 || 17128).toLocaleString("vi-VN");
-    if (elW48Sxh) elW48Sxh.innerText = (kpis.sxh?.thisWeek || 2108).toLocaleString("vi-VN");
-    if (elTcm) elTcm.innerText = (kpis.tcm?.total2026 || 4755).toLocaleString("vi-VN");
-    if (elW48Tcm) elW48Tcm.innerText = (kpis.tcm?.thisWeek || 36).toLocaleString("vi-VN");
-    if (elOdn) elOdn.innerText = (kpis.odnSummary?.total || 1028).toLocaleString("vi-VN");
-    if (elW48Odn) elW48Odn.innerText = (kpis.odnSummary?.thisWeek || 77).toLocaleString("vi-VN");
-    if (elRate) elRate.innerText = (kpis.incidenceRatePer100k || 763.5).toLocaleString("vi-VN");
-    if (elDeaths) elDeaths.innerText = (kpis.totalDeaths || 0) + " ca (0,0%)";
+    const total26 = kpis.totalCases2026 || 24160;
+    const sxh26 = kpis.sxh?.total2026 || 19360;
+    const tcm26 = kpis.tcm?.total2026 || 4800;
+    const deaths = kpis.totalDeaths !== undefined ? kpis.totalDeaths : 2;
+    const deathPct = total26 > 0 ? ((deaths / total26) * 100).toFixed(2).replace(".", ",") : "0,00";
+
+    if (elTotal) elTotal.innerText = total26.toLocaleString("vi-VN");
+    if (elW48Total) elW48Total.innerText = (kpis.totalThisWeek || 2278).toLocaleString("vi-VN");
+    if (elSxh) elSxh.innerText = sxh26.toLocaleString("vi-VN");
+    if (elW48Sxh) elW48Sxh.innerText = (kpis.sxh?.thisWeek || 2239).toLocaleString("vi-VN");
+    if (elTcm) elTcm.innerText = tcm26.toLocaleString("vi-VN");
+    if (elW48Tcm) elW48Tcm.innerText = (kpis.tcm?.thisWeek || 39).toLocaleString("vi-VN");
+    if (elOdn) elOdn.innerText = (kpis.odnSummary?.total || 1105).toLocaleString("vi-VN");
+    if (elW48Odn) elW48Odn.innerText = (kpis.odnSummary?.thisWeek || 61).toLocaleString("vi-VN");
+    if (elRate) elRate.innerText = (kpis.incidenceRatePer100k || 842.9).toLocaleString("vi-VN");
+    if (elDeaths) elDeaths.innerText = `${deaths} ca (${deathPct}%)`;
+
+    const elSxhTrend = document.getElementById("guest-kpi-sxh-trend");
+    const elTcmTrend = document.getElementById("guest-kpi-tcm-trend");
+    const elOdnTrend = document.getElementById("guest-kpi-odn-trend");
+    const elRateSub = document.getElementById("guest-kpi-rate-sub");
+    if (elSxhTrend && kpis.sxh?.ratio2025) elSxhTrend.innerHTML = `<i class="fa-solid fa-arrow-trend-up"></i> ${kpis.sxh.ratio2025} cùng kỳ 2025 (${kpis.sxh.weekChange || ""})`;
+    if (elTcmTrend && kpis.tcm?.ratio2025) elTcmTrend.innerHTML = `<i class="fa-solid fa-arrow-trend-up"></i> ${kpis.tcm.ratio2025} cùng kỳ 2025 (${kpis.tcm.weekChange || ""})`;
+    if (elOdnTrend) elOdnTrend.innerHTML = `<i class="fa-solid fa-shield-virus"></i> SXH ${(kpis.sxh?.odnTotal || 1027).toLocaleString("vi-VN")} ổ (${kpis.sxh?.odnRatio2025 || "Tăng 5,5 lần"})`;
+    if (elRateSub && kpis.totalPopulation > 0) {
+      const sxhR = ((sxh26 / kpis.totalPopulation) * 100000).toFixed(1).replace(".", ",");
+      const tcmR = ((tcm26 / kpis.totalPopulation) * 100000).toFixed(1).replace(".", ",");
+      elRateSub.innerHTML = `<i class="fa-solid fa-user-check"></i> SXH: ${sxhR} • TCM: ${tcmR} /100k`;
+    }
+
+    const trendSub = document.getElementById("guest-trend-subtitle");
+    if (trendSub && state.guestTrendMode === "week") {
+      trendSub.innerText = `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần ${wkNum})`;
+    }
 
     // Cập nhật các nhãn Điểm nóng Tuần hiện tại
     const tagHot = document.getElementById("guest-hotspots-tag");
@@ -3014,11 +3139,11 @@ function updateGuestDashboard() {
     const odnTotNum = document.getElementById("hotspot-odn-total-num");
     const odnTotDesc = document.getElementById("hotspot-odn-total-desc");
     const odnSxhLeg = document.getElementById("hotspot-odn-sxh-leg");
-    if (tagHot) tagHot.innerHTML = `<i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> GIÁM SÁT TRỌNG ĐIỂM TUẦN ${wkNum}`;
+    if (tagHot) tagHot.innerHTML = `<i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> GIÁM SÁT TRỌNG ĐIỂM TUẦN ${wkNum} • TOÀN TP &amp; ĐIỂM NÓNG`;
     if (col1Hot) col1Hot.innerText = `Top 5 Xã/Phường Ca Mắc Mới Cao Nhất (Tuần ${wkNum})`;
-    if (odnTotNum) odnTotNum.innerText = (kpis.odnSummary?.total || 1028).toLocaleString("vi-VN");
-    if (odnTotDesc) odnTotDesc.innerHTML = `ổ dịch (SXH: <b>${(kpis.sxh?.odnTotal || 950).toLocaleString("vi-VN")}</b>, TCM: <b>${kpis.tcm?.odnTotal || 78}</b>)`;
-    if (odnSxhLeg) odnSxhLeg.innerHTML = `<span class="dot-sxh"></span> SXH: ${(kpis.sxh?.odnTotal || 950).toLocaleString("vi-VN")} ổ (${kpis.sxh?.odnRatio2025 || "Gấp 5,4 lần 2025"})`;
+    if (odnTotNum) odnTotNum.innerText = (kpis.odnSummary?.total || 1105).toLocaleString("vi-VN");
+    if (odnTotDesc) odnTotDesc.innerHTML = `ổ dịch (SXH: <b>${(kpis.sxh?.odnTotal || 1027).toLocaleString("vi-VN")}</b>, TCM: <b>${kpis.tcm?.odnTotal || 78}</b>)`;
+    if (odnSxhLeg) odnSxhLeg.innerHTML = `<span class="dot-sxh"></span> SXH: ${(kpis.sxh?.odnTotal || 1027).toLocaleString("vi-VN")} ổ (${kpis.sxh?.odnRatio2025 || "Tăng 5,5 lần 2025"})`;
 
     // Cập nhật Biểu đồ Đường cong Dịch tễ
     updateGuestTrendChart(state.guestTrendMode || "week");
@@ -3128,10 +3253,20 @@ function getExecutiveHotspotsData(weeksWindow = 1, diseaseFilter = "ALL") {
   const macro = window.CDC_2026_MACRO_DATA;
   if (!macro || !Array.isArray(macro.wards)) return null;
 
-  const endWk = macro.currentReportWeek || 49;
+  const endWk = macro.currentReportWeek || 50;
   const startWk = Math.max(1, endWk - weeksWindow + 1);
+  const prevEndWk = startWk - 1;
+  const prevStartWk = Math.max(1, prevEndWk - weeksWindow + 1);
   const odnAll = state.odnList || (window.ODN_SXH_DATA?.records) || [];
   const coordsMap = window.WARD_COORDS_MAP || {};
+
+  let prevPeriodFocus = 0;
+  let centralCases = 0;
+  let expandedCases = 0;
+  const regionMap = {};
+  (EPIDEMIOLOGY_REGIONS || []).forEach(r => {
+    regionMap[r.id] = { id: r.id, name: r.shortName || r.name, type: r.type, sxh: 0, tcm: 0, odn: 0, total: 0, focus: 0 };
+  });
 
   const areas = macro.wards.map(w => {
     const ws = w.w_sxh || [];
@@ -3142,9 +3277,25 @@ function getExecutiveHotspotsData(weeksWindow = 1, diseaseFilter = "ALL") {
     const tcmCount = wt.slice(startWk - 1, endWk).reduce((a, b) => a + (b || 0), 0);
     const odnCount = wo.slice(startWk - 1, endWk).reduce((a, b) => a + (b || 0), 0);
 
+    if (prevEndWk >= prevStartWk) {
+      const pSxh = ws.slice(prevStartWk - 1, prevEndWk).reduce((a, b) => a + (b || 0), 0);
+      const pTcm = wt.slice(prevStartWk - 1, prevEndWk).reduce((a, b) => a + (b || 0), 0);
+      prevPeriodFocus += diseaseFilter === "SXH" ? pSxh : (diseaseFilter === "TCM" ? pTcm : (pSxh + pTcm));
+    }
+
     const focusCases = diseaseFilter === "SXH" ? sxhCount : (diseaseFilter === "TCM" ? tcmCount : (sxhCount + tcmCount));
 
-    // Các ổ dịch nhỏ / cụm đường phố Tổ dân phố ghi nhận trong khung thời gian tương ứng
+    const regId = mapWardDistrictToRegionId(w.district);
+    if (regionMap[regId]) {
+      regionMap[regId].sxh += sxhCount;
+      regionMap[regId].tcm += tcmCount;
+      regionMap[regId].odn += odnCount;
+      regionMap[regId].total += (sxhCount + tcmCount);
+      regionMap[regId].focus += focusCases;
+      if (regionMap[regId].type === "central") centralCases += focusCases;
+      else expandedCases += focusCases;
+    }
+
     const clusters = odnAll.filter(o => o.ward === w.ward && o.weekNum >= startWk && o.weekNum <= endWk)
       .sort((a, b) => (b.cases || 2) - (a.cases || 2) || (b.weekNum - a.weekNum));
 
@@ -3173,7 +3324,28 @@ function getExecutiveHotspotsData(weeksWindow = 1, diseaseFilter = "ALL") {
   const totalFocus = areas.reduce((s, a) => s + a.focusCases, 0);
   const totalSxh = areas.reduce((s, a) => s + a.sxhCount, 0);
   const totalTcm = areas.reduce((s, a) => s + a.tcmCount, 0);
-  return { startWk, endWk, weeksWindow, diseaseFilter, areas, totalFocus, totalSxh, totalTcm };
+  const totalOdnInWindow = areas.reduce((s, a) => s + a.odnCount, 0);
+  const pendingOdnInWindow = odnAll.filter(o => o.weekNum >= startWk && o.weekNum <= endWk && o.status === "PENDING").length;
+  const cityRegions = Object.values(regionMap).sort((a, b) => b.focus - a.focus);
+
+  return {
+    startWk,
+    endWk,
+    weeksWindow,
+    diseaseFilter,
+    areas,
+    totalFocus,
+    totalSxh,
+    totalTcm,
+    prevPeriodFocus,
+    centralCases,
+    expandedCases,
+    totalWardsCount: macro.wards.length,
+    activeWardsCount: areas.length,
+    totalOdnInWindow,
+    pendingOdnInWindow,
+    cityRegions
+  };
 }
 
 window.setExecutiveHotspotWindow = function(weeks) {
@@ -3196,6 +3368,7 @@ window.setExecutiveHotspotDisease = function(grp) {
 
 function renderExecutiveHotspots() {
   const sumEl = document.getElementById("executive-hotspot-summary");
+  const cityEl = document.getElementById("executive-citywide-overview");
   const gridEl = document.getElementById("executive-hotspot-areas");
   if (!sumEl || !gridEl) return;
 
@@ -3225,6 +3398,68 @@ function renderExecutiveHotspots() {
       </div>
     </div>
   `;
+
+  if (cityEl) {
+    const diff = res.totalFocus - (res.prevPeriodFocus || 0);
+    const diffPct = res.prevPeriodFocus > 0 ? Math.round((diff / res.prevPeriodFocus) * 100) : 0;
+    const diffHtml = res.prevPeriodFocus > 0
+      ? `<span style="color:${diff >= 0 ? '#f87171' : '#34d399'}; font-weight:700;">${diff >= 0 ? '▲ +' : '▼ '}${diffPct}%</span> so với kỳ trước (${res.prevPeriodFocus.toLocaleString("vi-VN")} ca)`
+      : `Kỳ đầu năm báo cáo`;
+    const covPct = res.totalWardsCount > 0 ? Math.round((res.activeWardsCount / res.totalWardsCount) * 100) : 0;
+    const centPct = res.totalFocus > 0 ? Math.round((res.centralCases / res.totalFocus) * 100) : 0;
+    const expPct = 100 - centPct;
+    const maxReg = res.cityRegions.length > 0 ? Math.max(...res.cityRegions.map(r => r.focus), 1) : 1;
+
+    cityEl.innerHTML = `
+      <div class="citywide-header-row">
+        <div>
+          <span class="citywide-badge"><i class="fa-solid fa-city"></i> BỨC TRANH TOÀN THÀNH PHỐ ĐÀ NẴNG</span>
+          <span class="citywide-sub">Tổng hợp toàn 15 khu vực (${res.totalWardsCount} Xã/Phường) trong ${winLabel}</span>
+        </div>
+      </div>
+      <div class="citywide-metrics-row">
+        <div class="citywide-stat-card">
+          <div class="cw-stat-lbl">Tổng ca Toàn TP (${res.weeksWindow === 1 ? '1 Tuần' : res.weeksWindow + ' Tuần'})</div>
+          <div class="cw-stat-val">${res.totalFocus.toLocaleString("vi-VN")} <small>ca</small></div>
+          <div class="cw-stat-sub">${diffHtml}</div>
+        </div>
+        <div class="citywide-stat-card">
+          <div class="cw-stat-lbl">Độ phủ địa bàn có ca</div>
+          <div class="cw-stat-val" style="color:#38bdf8;">${res.activeWardsCount}/${res.totalWardsCount} <small>(${covPct}%)</small></div>
+          <div class="cw-stat-sub">Xã/Phường ghi nhận ca mới trong kỳ</div>
+        </div>
+        <div class="citywide-stat-card">
+          <div class="cw-stat-lbl">Trung tâm vs Mở rộng</div>
+          <div class="cw-stat-val" style="font-size:1.05rem;">${centPct}% TT • ${expPct}% MR</div>
+          <div class="cw-split-bar"><span style="width:${centPct}%; background:#f97316;"></span><span style="width:${expPct}%; background:#38bdf8;"></span></div>
+          <div class="cw-stat-sub">Trung tâm: ${res.centralCases.toLocaleString("vi-VN")} • Mở rộng: ${res.expandedCases.toLocaleString("vi-VN")} ca</div>
+        </div>
+        <div class="citywide-stat-card">
+          <div class="cw-stat-lbl">Ổ dịch nhỏ (ODN SXH) trong kỳ</div>
+          <div class="cw-stat-val" style="color:#f43f5e;">${res.totalOdnInWindow.toLocaleString("vi-VN")} <small>ổ</small></div>
+          <div class="cw-stat-sub">${res.pendingOdnInWindow > 0 ? `<b style="color:#ef4444;">${res.pendingOdnInWindow} ổ chưa xử lý</b> cần đôn đốc` : 'Đang giám sát & xử lý kịp thời'}</div>
+        </div>
+      </div>
+      <div class="citywide-regions-wrap">
+        <div class="cw-regions-title"><i class="fa-solid fa-bars-progress"></i> Phân bố ca mắc Toàn TP theo 15 Khu vực (${winLabel}):</div>
+        <div class="cw-regions-grid">
+          ${res.cityRegions.map(r => {
+            const pct = Math.min(100, Math.max(4, Math.round((r.focus / maxReg) * 100)));
+            const barColor = r.focus >= maxReg * 0.65 ? "#ef4444" : (r.focus >= maxReg * 0.35 ? "#f97316" : "#38bdf8");
+            return `
+              <div class="cw-reg-item">
+                <div class="cw-reg-top">
+                  <span class="cw-reg-name">${r.name}</span>
+                  <span class="cw-reg-val"><b>${r.focus.toLocaleString("vi-VN")}</b> ca <small>(${r.sxh} SXH, ${r.tcm} TCM)</small></span>
+                </div>
+                <div class="cw-reg-bar"><div style="width:${pct}%; background:${barColor};"></div></div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
 
   const topAreas = res.areas.slice(0, 9);
   if (topAreas.length === 0) {

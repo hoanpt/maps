@@ -561,18 +561,6 @@
             <div class="tv-kpi-sub">Tuần ${snap.reportWeek}: <strong>${fmtNum(snap.tcmThisWeek)}</strong> ca (${escapeHtml(kpis.tcm?.weekChange || "0%")}) • CK25: ${escapeHtml(kpis.tcm?.ratio2025 || "-")}</div>
           </div>
 
-          <div class="tv-kpi-box tv-kpi-total ${spike.totalSpike ? "tv-spike-flash" : ""}">
-            <div class="tv-kpi-lbl"><i class="fa-solid fa-hospital-user"></i> TỔNG CA DỊCH 2026 ${dTotalTxt}</div>
-            <div class="tv-kpi-val">${fmtNum(snap.totalCases2026)}</div>
-            <div class="tv-kpi-sub">Tỷ suất: <strong>${kpis.incidenceRatePer100k || 0}</strong> /100k dân • Tuần BC: T${snap.reportWeek}</div>
-          </div>
-
-          <div class="tv-kpi-box tv-kpi-realtime ${(spike.sxhSpike || spike.tcmSpike) ? "tv-spike-flash" : ""}">
-            <div class="tv-kpi-lbl"><i class="fa-solid fa-bolt"></i> REALTIME ${escapeHtml(ongoingWeekLabel)}</div>
-            <div class="tv-kpi-val">${fmtNum(ongoingCases)} <small>ca</small></div>
-            <div class="tv-kpi-sub">SXH: <strong>${fmtNum(ongoingSxh)}</strong> • TCM: <strong>${fmtNum(ongoingTcm)}</strong> • ODN: <strong>${fmtNum(ongoingOdn)}</strong></div>
-          </div>
-
           <div class="tv-kpi-box tv-kpi-odn ${spike.odnSpike ? "tv-spike-flash" : ""}">
             <div class="tv-kpi-lbl"><i class="fa-solid fa-biohazard"></i> Ổ DỊCH NHỎ SXH (ODN)</div>
             <div class="tv-kpi-val">${fmtNum(snap.odnListCount || snap.sxhOdnTotal)}</div>
@@ -583,6 +571,18 @@
             <div class="tv-kpi-lbl"><i class="fa-solid fa-list-check"></i> TIẾN ĐỘ XỬ LÝ ODN SXH</div>
             <div class="tv-kpi-val" style="color:${snap.odnPending > 0 ? "#ef4444" : "#22c55e"};">${fmtNum(snap.odnPending)} <small>chưa XL</small></div>
             <div class="tv-kpi-sub">XL Lần 1: <strong>${fmtNum(snap.odnDone1)}</strong> • Hoàn thành Lần 2: <strong>${fmtNum(snap.odnDone2)}</strong></div>
+          </div>
+
+          <div class="tv-kpi-box tv-kpi-realtime ${(spike.sxhSpike || spike.tcmSpike) ? "tv-spike-flash" : ""}">
+            <div class="tv-kpi-lbl"><i class="fa-solid fa-bolt"></i> REALTIME ${escapeHtml(ongoingWeekLabel)}</div>
+            <div class="tv-kpi-val">${fmtNum(ongoingCases)} <small>ca</small></div>
+            <div class="tv-kpi-sub">SXH: <strong>${fmtNum(ongoingSxh)}</strong> • TCM: <strong>${fmtNum(ongoingTcm)}</strong> • ODN: <strong>${fmtNum(ongoingOdn)}</strong></div>
+          </div>
+
+          <div class="tv-kpi-box tv-kpi-total ${spike.totalSpike ? "tv-spike-flash" : ""}">
+            <div class="tv-kpi-lbl"><i class="fa-solid fa-hospital-user"></i> TỔNG CA DỊCH 2026 ${dTotalTxt}</div>
+            <div class="tv-kpi-val">${fmtNum(snap.totalCases2026)}</div>
+            <div class="tv-kpi-sub">Tỷ suất: <strong>${kpis.incidenceRatePer100k || 0}</strong> /100k • Tử vong: <strong style="color:#f87171;">${kpis.totalDeaths ?? 2} ca</strong></div>
           </div>
         </div>`;
       return;
@@ -823,11 +823,17 @@
     const macro = window.CDC_2026_MACRO_DATA;
     if (!canvas || !macro || typeof Chart === "undefined") return;
 
-    const trends = macro.weeklyTrends || [];
-    const labels = trends.map(t => t.week || `T${t.weekNum || ""}`);
-    const sxh26 = trends.map(t => t.sxh_2026 ?? t.sxh ?? 0);
-    const tcm26 = trends.map(t => t.tcm_2026 ?? t.tcm ?? 0);
-    const sxh25 = trends.map(t => t.sxh_2025 || 0);
+    const curve = macro.sxhEpiCurve;
+    const wk = macro.currentReportWeek || 50;
+    const labels = [];
+    for (let w = 1; w <= 52; w++) labels.push("T" + w);
+
+    const sxh26 = curve?.y2026
+      ? curve.y2026.map((v, idx) => (idx < wk ? v : null))
+      : (macro.weeklyTrends || []).map(t => t.sxh_2026 ?? t.sxh ?? 0);
+    const thresh = curve?.thresholdMean2SD || [];
+    const sxh22 = curve?.y2022 || [];
+    const sxh19 = curve?.y2019 || [];
 
     const isLight = document.body.classList.contains("light-theme") || document.documentElement.getAttribute("data-theme") === "light";
     const textColor = isLight ? "#1e293b" : "#e2e8f0";
@@ -838,9 +844,10 @@
       data: {
         labels,
         datasets: [
-          { label: "SXH 2026", data: sxh26, borderColor: "#ef4444", backgroundColor: "rgba(239,68,68,0.14)", borderWidth: 3, tension: 0.35, fill: true, pointRadius: 2 },
-          { label: "TCM 2026", data: tcm26, borderColor: "#f59e0b", backgroundColor: "rgba(245,158,11,0.08)", borderWidth: 2.5, tension: 0.35, fill: false, pointRadius: 1.5 },
-          { label: "SXH Cùng kỳ 2025", data: sxh25, borderColor: "#38bdf8", borderDash: [6, 4], borderWidth: 2, tension: 0.35, fill: false, pointRadius: 0 }
+          { label: "SXH Năm 2026", data: sxh26, borderColor: "#f97316", backgroundColor: "rgba(249,115,22,0.14)", borderWidth: 3, tension: 0.3, fill: true, pointRadius: 2 },
+          { label: "TB 5 năm (2020–2025, trừ 2022) + 2×SD", data: thresh, borderColor: "#a855f7", borderDash: [6, 4], borderWidth: 2.3, tension: 0.3, fill: false, pointRadius: 0 },
+          { label: "SXH Năm 2022", data: sxh22, borderColor: "#ef4444", borderWidth: 2, tension: 0.3, fill: false, pointRadius: 1 },
+          { label: "SXH Năm 2019", data: sxh19, borderColor: "#38bdf8", borderWidth: 2, tension: 0.3, fill: false, pointRadius: 1 }
         ]
       },
       options: {

@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=4.3.0">
+  <link rel="stylesheet" href="styles.css?v=4.4.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
@@ -1069,7 +1069,7 @@
 
             <div class="kpi-glass-card kpi-glow-emerald">
               <div class="kpi-icon-box emerald-glow">
-                <i class="fa-solid fa-chart-line-up"></i>
+                <i class="fa-solid fa-arrow-trend-up"></i>
               </div>
               <div class="kpi-meta">
                 <span class="kpi-title">TỶ LỆ MẮC &amp; TỬ VONG</span>
@@ -1265,7 +1265,7 @@
                   <select id="priority-week-select" class="form-select week-select-compact" onchange="setPriorityWeek(this.value)" title="Chọn khung thời gian theo tuần">
                   </select>
                   <button type="button" class="btn-week-step" onclick="stepPriorityWeek(1)" title="Xem tuần sau"><i class="fa-solid fa-chevron-right"></i></button>
-                  <button type="button" class="btn-week-latest" onclick="setPriorityWeek(49)" title="Quay về Tuần 49 báo cáo mới nhất">Tuần 49</button>
+                  <button type="button" id="btn-priority-latest" class="btn-week-latest" onclick="setPriorityWeekLatest()" title="Quay về tuần báo cáo mới nhất">Mới nhất (T50)</button>
                 </div>
                 <div class="priority-sort-pills">
                   <button type="button" class="p-sort-btn active" id="psort-cum" onclick="setPrioritySort('cum')">Tích lũy 2026</button>
@@ -1870,7 +1870,7 @@
         <div id="user-mgmt-msg" style="display:none; padding:0.5rem 0.75rem; border-radius:6px; font-size:0.75rem; margin-bottom:0.75rem;"></div>
 
         <!-- DANH SÁCH TÀI KHOẢN HIỆN CÓ -->
-        <div style="font-size:0.78rem; font-weight:700; color:#ffffff; margin-bottom:0.45rem; display:flex; justify-content:space-between; align-items:center;">
+        <div style="font-size:0.78rem; font-weight:700; color:var(--text-main); margin-bottom:0.45rem; display:flex; justify-content:space-between; align-items:center;">
           <span>DANH SÁCH TÀI KHOẢN &amp; PHÂN QUYỀN (ADMIN / TYT / UBND):</span>
           <span id="user-count-badge" class="badge-disease badge-cum" style="font-size:0.65rem;">0 tài khoản</span>
         </div>
@@ -2069,15 +2069,17 @@
       <div class="tv-brand">
         <div class="tv-brand-icon"><i class="fa-solid fa-shield-virus"></i></div>
         <div>
-          <div class="tv-brand-title">TRUNG TÂM GIÁM SÁT DỊCH TỄ TRỰC TUYẾN • CDC ĐÀ NẴNG</div>
+          <div id="tv-brand-title" class="tv-brand-title">TRUNG TÂM GIÁM SÁT DỊCH TỄ TRỰC TUYẾN • CDC ĐÀ NẴNG</div>
           <div class="tv-brand-sub">
             <span class="tv-live-indicator"><span class="tv-live-dot"></span> REALTIME COMMAND WALL</span>
-            <span id="tv-epi-week-badge" class="tv-epi-badge">TUẦN BÁO CÁO 49</span>
+            <span id="tv-epi-week-badge" class="tv-epi-badge">TUẦN BÁO CÁO 50</span>
+            <span id="tv-scope-badge" class="tv-scope-badge" style="display:none;"></span>
           </div>
         </div>
       </div>
 
       <div class="tv-topbar-right">
+        <div id="tv-scope-switcher" class="tv-scope-switcher" style="display:none;" title="Chuyển chế độ xem số liệu Khu vực / So sánh Toàn TP"></div>
         <div class="tv-carousel-controls" id="tv-carousel-controls" style="display:none;">
           <button class="tv-btn" onclick="window.tvWallboard.prevSlide()" title="Trang trước"><i class="fa-solid fa-chevron-left"></i></button>
           <span id="tv-slide-indicator" class="tv-slide-indicator">Trang 1/1</span>
@@ -2139,6 +2141,23 @@
         <button class="modal-close" onclick="window.tvWallboard.closeSettings()">&times;</button>
       </div>
       <div class="modal-body" style="max-height:74vh; overflow-y:auto;">
+        <div class="tv-settings-section" id="tv-settings-scope-section">
+          <label class="tv-settings-label">0. Phạm vi số liệu &amp; Chế độ so sánh (Đơn vị tuyến dưới / Toàn TP)</label>
+          <div class="tv-settings-row-2">
+            <div>
+              <select id="tv-cfg-scope-mode" class="tv-input" onchange="window.tvWallboard.onScopeSelectChange()">
+                <option value="city">Toàn Thành phố Đà Nẵng</option>
+                <option value="local">Chỉ khu vực của đơn vị (Địa phương)</option>
+                <option value="compare">Khu vực của đơn vị so sánh Toàn TP</option>
+              </select>
+            </div>
+            <div id="tv-cfg-ward-wrap">
+              <select id="tv-cfg-ward-select" class="tv-input" aria-label="Chọn Xã/Phường hiển thị"></select>
+            </div>
+          </div>
+          <small id="tv-cfg-scope-hint" class="tv-settings-hint"></small>
+        </div>
+
         <div class="tv-settings-section">
           <label class="tv-settings-label">1. Bộ giao diện mẫu nhanh (Presets)</label>
           <div class="tv-preset-row">
@@ -2212,15 +2231,15 @@
   </div>
 
   <!-- 8. DỮ LIỆU ĐỊA BÀN & DỊCH TỄ HỌC ĐÀ NẴNG -->
-  <script src="danang_districts.js?v=4.3.0"></script>
-  <script src="danang_facilities.js?v=4.3.0"></script>
-  <script src="data_epidemiology.js?v=4.3.0"></script>
-  <script src="data_cdc_2026_macro.js?v=4.3.0"></script>
-  <script src="data_odn_sxh.js?v=4.3.0"></script>
+  <script src="danang_districts.js?v=4.4.0"></script>
+  <script src="danang_facilities.js?v=4.4.0"></script>
+  <script src="data_epidemiology.js?v=4.4.0"></script>
+  <script src="data_cdc_2026_macro.js?v=4.4.0"></script>
+  <script src="data_odn_sxh.js?v=4.4.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=4.3.0"></script>
-  <script src="tv-dashboard.js?v=4.3.0"></script>
+  <script src="app.js?v=4.4.0"></script>
+  <script src="tv-dashboard.js?v=4.4.0"></script>
 
 </body>
 </html>

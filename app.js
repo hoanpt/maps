@@ -167,6 +167,9 @@ function updateChartsTheme(theme) {
         c.options.scales.y.ticks.color = tickColor;
         c.options.scales.y.grid.color = gridColor;
       }
+      if (c.options.plugins && c.options.plugins.legend && c.options.plugins.legend.labels) {
+        c.options.plugins.legend.labels.color = legendColor;
+      }
       c.update("none");
     }
 
@@ -2802,14 +2805,31 @@ window.setSidebarMapMode = function(mode) {
 // ============================================================================
 // ĐỊA BÀN TRỌNG ĐIỂM THEO TUẦN (MỤC I.3) & CHIẾN DỊCH DIỆT LĂNG QUĂNG (MỤC VI)
 // ============================================================================
+function getLatestPriorityWeek() {
+  const macro = window.CDC_2026_MACRO_DATA;
+  const arrLen = (macro && macro.wards && macro.wards[0] && macro.wards[0].w_sxh) ? macro.wards[0].w_sxh.length : 50;
+  return Math.max(1, Math.min(52, Number(macro?.currentReportWeek) || arrLen || 50));
+}
+
+function updatePriorityLatestButtonState() {
+  const btn = document.getElementById("btn-priority-latest");
+  if (!btn) return;
+  const latestWk = getLatestPriorityWeek();
+  btn.innerText = `Mới nhất (T${latestWk})`;
+  btn.title = `Quay về Tuần ${latestWk} báo cáo mới nhất`;
+  btn.classList.toggle("active", Number(state.priorityWeek || latestWk) === latestWk);
+}
+
 function initPriorityWeekSelector() {
   const select = document.getElementById("priority-week-select");
   const macro = window.CDC_2026_MACRO_DATA;
   if (!select || !macro) return;
 
   const ranges = macro.weekRanges || [];
-  const maxWk = Math.min(50, (macro.wards && macro.wards[0] && macro.wards[0].w_sxh) ? macro.wards[0].w_sxh.length : 49);
-  const targetWk = state.priorityWeek || macro.currentReportWeek || 49;
+  const latestWk = getLatestPriorityWeek();
+  const arrLen = (macro.wards && macro.wards[0] && macro.wards[0].w_sxh) ? macro.wards[0].w_sxh.length : latestWk;
+  const maxWk = Math.min(52, Math.max(latestWk, arrLen));
+  const targetWk = Math.max(1, Math.min(maxWk, Number(state.priorityWeek) || latestWk));
 
   select.innerHTML = "";
   for (let w = maxWk; w >= 1; w--) {
@@ -2817,24 +2837,32 @@ function initPriorityWeekSelector() {
     const dtText = (rg && rg.from && rg.to) ? ` (${rg.from.substring(0,5)} - ${rg.to.substring(0,5)})` : "";
     const opt = document.createElement("option");
     opt.value = String(w);
-    opt.innerText = `Tuần ${w}${dtText}${w === 49 ? " • Báo cáo T49" : ""}`;
+    opt.innerText = `Tuần ${w}${dtText}${w === latestWk ? " • Mới nhất" : ""}`;
     if (w === targetWk) opt.selected = true;
     select.appendChild(opt);
   }
   state.priorityWeek = targetWk;
+  updatePriorityLatestButtonState();
 }
 
 window.setPriorityWeek = function(wk) {
-  const maxWk = (window.CDC_2026_MACRO_DATA?.wards?.[0]?.w_sxh?.length) || 50;
-  const num = Math.max(1, Math.min(maxWk, parseInt(wk, 10) || 49));
+  const latestWk = getLatestPriorityWeek();
+  const arrLen = (window.CDC_2026_MACRO_DATA?.wards?.[0]?.w_sxh?.length) || latestWk;
+  const maxWk = Math.min(52, Math.max(latestWk, arrLen));
+  const num = Math.max(1, Math.min(maxWk, parseInt(wk, 10) || latestWk));
   state.priorityWeek = num;
   const select = document.getElementById("priority-week-select");
   if (select) select.value = String(num);
+  updatePriorityLatestButtonState();
   renderPriorityWardsTable();
 };
 
+window.setPriorityWeekLatest = function() {
+  setPriorityWeek(getLatestPriorityWeek());
+};
+
 window.stepPriorityWeek = function(delta) {
-  setPriorityWeek((state.priorityWeek || 49) + delta);
+  setPriorityWeek((state.priorityWeek || getLatestPriorityWeek()) + delta);
 };
 
 window.setPrioritySort = function(sortKey) {
@@ -2888,7 +2916,8 @@ function renderPriorityWardsTable() {
   const macro = window.CDC_2026_MACRO_DATA;
   if (!tbody || !macro) return;
 
-  const wk = state.priorityWeek || 49;
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  updatePriorityLatestButtonState();
   const ranges = macro.weekRanges || [];
   const rg = ranges.find(r => r.num === wk);
   const dtStr = (rg && rg.from && rg.to) ? `(${rg.from} – ${rg.to})` : "";
@@ -2951,7 +2980,8 @@ function renderCampaignMucVI(precomputedMetrics) {
   const wkBadge = document.getElementById("campaign-week-badge");
   if (!box2) return;
 
-  const wk = state.priorityWeek || 49;
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  updatePriorityLatestButtonState();
   if (wkBadge) wkBadge.innerText = `Tuần ${wk}`;
 
   const metrics = precomputedMetrics || getPriorityWardsMetrics(wk);
@@ -3385,13 +3415,13 @@ function renderExecutiveHotspots() {
   sumEl.innerHTML = `
     <div style="display:flex; align-items:flex-start; gap:0.65rem; flex-wrap:wrap; justify-content:space-between;">
       <div style="flex:1; min-width:250px;">
-        <div style="font-weight:700; font-size:0.84rem; color:#f8fafc; margin-bottom:3px;">
+        <div class="exec-summary-heading" style="font-weight:700; font-size:0.84rem; color:var(--text-main); margin-bottom:3px;">
           <i class="fa-solid fa-bullhorn" style="color:#f97316; margin-right:5px;"></i>
           Tóm tắt nhanh cho Lãnh đạo • ${winLabel}
         </div>
         <div style="font-size:0.78rem; line-height:1.5; color:var(--text-muted);">
-          Toàn địa bàn ghi nhận <b style="color:#fb923c;">${res.totalSxh.toLocaleString("vi-VN")} ca SXHD</b> và
-          <b style="color:#fde047;">${res.totalTcm.toLocaleString("vi-VN")} ca TCM</b>.
+          Toàn địa bàn ghi nhận <b style="color:#ea580c;">${res.totalSxh.toLocaleString("vi-VN")} ca SXHD</b> và
+          <b class="trend-yellow">${res.totalTcm.toLocaleString("vi-VN")} ca TCM</b>.
           Các khu vực tập trung ca mắc cao nhất gồm: ${top3Sentence || "Chưa có điểm nóng đáng kể"}.
           <span style="color:#38bdf8;">(Ấn vào từng khu vực bên dưới để xem chi tiết cụm đường phố / tổ dân phố và định hướng chỉ đạo)</span>
         </div>
@@ -3487,8 +3517,8 @@ function renderExecutiveHotspots() {
           <span class="exec-hc-badge">${levelLabel}</span>
         </div>
         <div class="exec-hc-nums">
-          <span><b style="color:#fb923c;">${a.sxhCount.toLocaleString("vi-VN")}</b> ca SXH</span>
-          <span><b style="color:#facc15;">${a.tcmCount.toLocaleString("vi-VN")}</b> ca TCM</span>
+          <span><b style="color:#ea580c;">${a.sxhCount.toLocaleString("vi-VN")}</b> ca SXH</span>
+          <span><b class="trend-yellow">${a.tcmCount.toLocaleString("vi-VN")}</b> ca TCM</span>
           <span><b>${a.odnCount}</b> ODN</span>
         </div>
         <div class="exec-hc-example">
@@ -3553,15 +3583,15 @@ window.openExecutiveHotspotDetail = function(wardName) {
     <div style="display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0.65rem; margin-bottom:1rem;">
       <div style="padding:0.7rem; border-radius:10px; background:rgba(249,115,22,0.12); border:1px solid rgba(249,115,22,0.35); text-align:center;">
         <div style="font-size:0.7rem; color:var(--text-muted);">Ca SXH (${winTxt})</div>
-        <div style="font-size:1.35rem; font-weight:800; color:#fb923c;">${area.sxhCount.toLocaleString("vi-VN")}</div>
+        <div class="exec-modal-sxh-val" style="font-size:1.35rem; font-weight:800; color:#fb923c;">${area.sxhCount.toLocaleString("vi-VN")}</div>
       </div>
       <div style="padding:0.7rem; border-radius:10px; background:rgba(250,204,21,0.12); border:1px solid rgba(250,204,21,0.35); text-align:center;">
         <div style="font-size:0.7rem; color:var(--text-muted);">Ca TCM (${winTxt})</div>
-        <div style="font-size:1.35rem; font-weight:800; color:#facc15;">${area.tcmCount.toLocaleString("vi-VN")}</div>
+        <div class="exec-modal-tcm-val trend-yellow" style="font-size:1.35rem; font-weight:800;">${area.tcmCount.toLocaleString("vi-VN")}</div>
       </div>
       <div style="padding:0.7rem; border-radius:10px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); text-align:center;">
         <div style="font-size:0.7rem; color:var(--text-muted);">Ổ dịch nhỏ SXH</div>
-        <div style="font-size:1.35rem; font-weight:800; color:#ef4444;">${area.clusters.length || area.odnCount}</div>
+        <div class="exec-modal-odn-val" style="font-size:1.35rem; font-weight:800; color:#ef4444;">${area.clusters.length || area.odnCount}</div>
       </div>
     </div>
 

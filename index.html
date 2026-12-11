@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=4.5.0">
+  <link rel="stylesheet" href="styles.css?v=4.6.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
@@ -1507,6 +1507,7 @@
                       <button type="button" class="hgl-tab active" data-group="ALL" onclick="setHomeGisListFilter('ALL')">Tất cả</button>
                       <button type="button" class="hgl-tab" data-group="1W" onclick="setHomeGisListFilter('1W')">01w (20)</button>
                       <button type="button" class="hgl-tab" data-group="2W" onclick="setHomeGisListFilter('2W')">02w</button>
+                      <button type="button" class="hgl-tab" data-group="ZERO" onclick="setHomeGisListFilter('ZERO')">0 ca</button>
                     </div>
                   </div>
                   <input type="text" id="home-gis-ward-search" class="form-input" placeholder="Tìm nhanh tên xã/phường..." oninput="renderHomeGisWardList()" />
@@ -1545,8 +1546,15 @@
         <div class="layer-group-caption">HIỂN THỊ THEO BỆNH &amp; PORTAL</div>
         <label class="layer-item">
           <div>
-            <span class="layer-dot" style="background:#38bdf8;"></span>
-            <span>Phân vùng Ra quân &amp; Chỉ số Portal</span>
+            <span class="layer-dot" style="background:linear-gradient(135deg,#dc2626 33%,#f97316 33%,#f97316 66%,#10b981 66%);"></span>
+            <span>Bôi màu 94 Xã/Phường (Đỏ/Cam/Xanh)</span>
+          </div>
+          <input type="checkbox" id="chk-layer-ward-polys" checked>
+        </label>
+        <label class="layer-item">
+          <div>
+            <span class="layer-dot" style="background:#f97316;"></span>
+            <span>Chỉ số Portal trên Tâm Xã/Phường</span>
           </div>
           <input type="checkbox" id="chk-layer-portal" checked>
         </label>
@@ -1622,15 +1630,19 @@
         <div class="legend-title" id="gis-legend-title">Chú giải Lớp SXH &amp; TCM trên Google Maps</div>
         <div id="legend-odn-items">
           <div class="legend-row">
-            <span class="legend-color" style="background:#dc2626; border-radius:999px;"></span>
-            <span>20 Xã/Phường Ra quân 01 tuần/lần</span>
+            <span class="legend-color" style="background:rgba(220,38,38,0.55); border:2px solid #dc2626;"></span>
+            <span>Đỏ: Diệt lăng quăng 01 tuần/lần (20 Xã/Phường)</span>
           </div>
           <div class="legend-row">
-            <span class="legend-color" style="background:#0ea5e9; border-radius:999px;"></span>
-            <span>Các Xã/Phường còn lại (02 tuần/lần)</span>
+            <span class="legend-color" style="background:rgba(249,115,22,0.5); border:2px solid #f97316;"></span>
+            <span>Cam: Diệt lăng quăng 02 tuần/lần (Có ca SXH)</span>
           </div>
           <div class="legend-row">
-            <span class="legend-color" style="background:#ef4444;"></span>
+            <span class="legend-color" style="background:rgba(16,185,129,0.5); border:2px solid #10b981;"></span>
+            <span>Xanh: Không có ca SXH từ đầu năm</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-color" style="background:#ef4444; border-radius:999px;"></span>
             <span>ODN SXH Chưa xử lý (Ưu tiên)</span>
           </div>
           <div class="legend-row">
@@ -2283,15 +2295,16 @@
   </div>
 
   <!-- 8. DỮ LIỆU ĐỊA BÀN & DỊCH TỄ HỌC ĐÀ NẴNG -->
-  <script src="danang_districts.js?v=4.5.0"></script>
-  <script src="danang_facilities.js?v=4.5.0"></script>
-  <script src="data_epidemiology.js?v=4.5.0"></script>
-  <script src="data_cdc_2026_macro.js?v=4.5.0"></script>
-  <script src="data_odn_sxh.js?v=4.5.0"></script>
+  <script src="danang_districts.js?v=4.6.0"></script>
+  <script src="danang_wards_geo.js?v=4.6.0"></script>
+  <script src="danang_facilities.js?v=4.6.0"></script>
+  <script src="data_epidemiology.js?v=4.6.0"></script>
+  <script src="data_cdc_2026_macro.js?v=4.6.0"></script>
+  <script src="data_odn_sxh.js?v=4.6.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=4.5.0"></script>
-  <script src="tv-dashboard.js?v=4.5.0"></script>
+  <script src="app.js?v=4.6.0"></script>
+  <script src="tv-dashboard.js?v=4.6.0"></script>
 
 </body>
 </html>

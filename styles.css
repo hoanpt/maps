@@ -5412,14 +5412,19 @@ body.tv-mode-active {
   white-space: nowrap;
 }
 .hg-risk-1w {
-  background: rgba(239, 68, 68, 0.2);
+  background: rgba(220, 38, 38, 0.22);
   color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, 0.48);
+  border: 1px solid rgba(239, 68, 68, 0.5);
 }
 .hg-risk-2w {
-  background: rgba(16, 185, 129, 0.18);
+  background: rgba(249, 115, 22, 0.2);
+  color: #fdba74;
+  border: 1px solid rgba(249, 115, 22, 0.45);
+}
+.hg-risk-zero {
+  background: rgba(16, 185, 129, 0.2);
   color: #6ee7b7;
-  border: 1px solid rgba(16, 185, 129, 0.4);
+  border: 1px solid rgba(16, 185, 129, 0.45);
 }
 [data-theme="light"] .hg-risk-1w,
 .light-theme .hg-risk-1w {
@@ -5429,8 +5434,14 @@ body.tv-mode-active {
 }
 [data-theme="light"] .hg-risk-2w,
 .light-theme .hg-risk-2w {
+  background: #ffedd5;
+  color: #c2410c;
+  border-color: #fdba74;
+}
+[data-theme="light"] .hg-risk-zero,
+.light-theme .hg-risk-zero {
   background: #dcfce7;
-  color: #15803d;
+  color: #047857;
   border-color: #86efac;
 }
 
@@ -5664,11 +5675,37 @@ body.tv-mode-active {
 .portal-map-marker-badge:hover {
   transform: scale(1.1);
 }
+.hg-c-red { color: #f87171; }
+.hg-c-orange { color: #fb923c; }
+.hg-c-green { color: #34d399; }
+[data-theme="light"] .hg-c-red, .light-theme .hg-c-red { color: #dc2626; }
+[data-theme="light"] .hg-c-orange, .light-theme .hg-c-orange { color: #c2410c; }
+[data-theme="light"] .hg-c-green, .light-theme .hg-c-green { color: #047857; }
+
 .portal-map-marker-1w {
-  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  background: linear-gradient(135deg, #dc2626, #991b1b);
 }
 .portal-map-marker-2w {
-  background: linear-gradient(135deg, #0284c7, #0f766e);
+  background: linear-gradient(135deg, #f97316, #c2410c);
+}
+.portal-map-marker-0ca {
+  background: linear-gradient(135deg, #10b981, #047857);
+}
+.leaflet-tooltip.ward-poly-tooltip {
+  background: rgba(15, 23, 42, 0.94);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 0.74rem;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+[data-theme="light"] .leaflet-tooltip.ward-poly-tooltip,
+.light-theme .leaflet-tooltip.ward-poly-tooltip {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
 }
 .portal-map-marker-selected {
   box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.85), 0 4px 14px rgba(0, 0, 0, 0.65) !important;

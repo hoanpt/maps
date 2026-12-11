@@ -59,6 +59,7 @@ let map;
 let baseLayers = {};
 let layerGroups = {
   districts: null,      // Layer 1: Ranh giới hành chính
+  wardPolygons: null,   // Layer Polygon: Bôi màu ranh giới 94 Xã/Phường (Đỏ / Cam / Xanh)
   portalWards: null,    // Layer Portal: 20 xã/phường 01w vs 02w & chỉ số từ Portal
   odnMarkers: null,     // Layer ODN: Ổ dịch nhỏ SXH (Sheet ODN SXH)
   tcmMarkers: null,     // Layer TCM: Điểm nóng Tay chân miệng trên bản đồ
@@ -581,7 +582,8 @@ function initMap() {
 
   // KHỞI TẠO CÁC LAYER GROUP
   layerGroups.districts = L.layerGroup().addTo(map);       // Layer 1
-  layerGroups.portalWards = L.layerGroup().addTo(map);     // Layer Portal (20w vs 02w & chỉ số)
+  layerGroups.wardPolygons = L.layerGroup().addTo(map);    // Layer Polygon 94 Xã/Phường (Đỏ / Cam / Xanh lá)
+  layerGroups.portalWards = L.layerGroup().addTo(map);     // Layer Portal (chỉ số trên tâm Xã/Phường)
   layerGroups.choropleth = L.layerGroup();                 // Layer 5
   layerGroups.bufferZone = L.layerGroup().addTo(map);      // Layer 3 (Vùng đệm 200m)
   layerGroups.tcmMarkers = L.layerGroup().addTo(map);      // Lớp Tay chân miệng (TCM)
@@ -963,6 +965,7 @@ function renderOdnLayersOnMap() {
 
 function updateEpidemiologyLayers() {
   // 1. Xóa sạch các lớp hiện tại
+  if (layerGroups.wardPolygons) layerGroups.wardPolygons.clearLayers();
   if (layerGroups.portalWards) layerGroups.portalWards.clearLayers();
   if (layerGroups.odnMarkers) layerGroups.odnMarkers.clearLayers();
   if (layerGroups.tcmMarkers) layerGroups.tcmMarkers.clearLayers();
@@ -973,6 +976,9 @@ function updateEpidemiologyLayers() {
   const isAuth = window.authService && window.authService.isAuthenticated();
   const canViewCases = Boolean(isAuth && window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails());
   const mode = canViewCases ? (state.sidebarMapMode || "odn") : "odn";
+
+  // Vẽ lớp bôi màu ranh giới 94 Xã/Phường (Đỏ: 01w | Cam: 02w | Xanh lá: 0 ca SXH từ đầu năm)
+  renderWardPolygonsLayer();
 
   // Luôn vẽ lớp Portal phân vùng ra quân (01w vs 02w) & chỉ số 94 Xã/Phường (phi PII, mở công khai)
   renderPortalOverlayLayer();
@@ -3066,18 +3072,13 @@ function renderCampaignMucVI(precomputedMetrics) {
 
     let riskClass = "risk-safe";
     let badgeClass = "badge-safe";
-    let badgeText = "Ra quân 02 tuần/lần";
+    let badgeText = "Không có ca SXH từ đầu năm";
     let barColor = "#10b981";
-    if (item.cum >= 180 || item.inWeek >= 18) {
-      riskClass = "risk-high";
-      badgeClass = "badge-high";
-      badgeText = "Ưu tiên cao (02 tuần/lần)";
+    if (item.cum > 0) {
+      riskClass = item.cum >= 180 || item.inWeek >= 18 ? "risk-high" : "risk-med";
+      badgeClass = item.cum >= 180 || item.inWeek >= 18 ? "badge-high" : "badge-med";
+      badgeText = item.cum >= 180 || item.inWeek >= 18 ? "Ưu tiên • Ra quân 02 tuần/lần" : "Ra quân 02 tuần/lần";
       barColor = "#f97316";
-    } else if (item.cum >= 80 || item.odnCum >= 5) {
-      riskClass = "risk-med";
-      badgeClass = "badge-med";
-      badgeText = "Theo dõi chặt (02 tuần/lần)";
-      barColor = "#eab308";
     }
 
     const safeWard = item.ward.replace(/'/g, "\\'");
@@ -4244,20 +4245,142 @@ window.focusWardOnHomeGis = function(wardName, shouldScroll = false) {
   if (target === "ALL") {
     map.flyTo([16.0, 108.18], 10, { duration: 0.9 });
   } else {
-    const coords = (window.WARD_COORDS_MAP || {})[target];
-    if (coords && coords.length === 2) {
-      map.flyTo(coords, 13, { duration: 1.0 });
-    }
-    setTimeout(() => {
-      if (!layerGroups.portalWards) return;
-      layerGroups.portalWards.eachLayer(l => {
-        if (l.options && l.options.wardName === target && typeof l.openPopup === "function") {
-          l.openPopup();
+    let flewToPoly = false;
+    if (layerGroups.wardPolygons) {
+      layerGroups.wardPolygons.eachLayer(grp => {
+        if (typeof grp.eachLayer === "function") {
+          grp.eachLayer(poly => {
+            const w = poly.feature?.properties?.ward || poly.options?.wardName;
+            if (w === target && typeof poly.getBounds === "function") {
+              const b = poly.getBounds();
+              if (b && b.isValid()) {
+                map.flyToBounds(b, { padding: [36, 36], maxZoom: 13, duration: 0.9 });
+                flewToPoly = true;
+              }
+            }
+          });
         }
       });
+    }
+    if (!flewToPoly) {
+      const coords = (window.WARD_COORDS_MAP || {})[target];
+      if (coords && coords.length === 2) {
+        map.flyTo(coords, 13, { duration: 1.0 });
+      }
+    }
+    setTimeout(() => {
+      if (layerGroups.portalWards) {
+        let opened = false;
+        layerGroups.portalWards.eachLayer(l => {
+          if (l.options && l.options.wardName === target && typeof l.openPopup === "function") {
+            l.openPopup();
+            opened = true;
+          }
+        });
+        if (!opened && layerGroups.wardPolygons) {
+          layerGroups.wardPolygons.eachLayer(grp => {
+            if (typeof grp.eachLayer === "function") {
+              grp.eachLayer(poly => {
+                if (poly.feature?.properties?.ward === target && typeof poly.openPopup === "function") {
+                  poly.openPopup();
+                }
+              });
+            }
+          });
+        }
+      }
     }, 350);
   }
 };
+
+function getWardPolygonCategory(item) {
+  if (item && item.isPriority20) {
+    return {
+      key: "1W",
+      color: "#dc2626",
+      stroke: "#991b1b",
+      fillOpacity: 0.44,
+      label: "Diệt lăng quăng 01 tuần/lần",
+      shortTag: "01w",
+      riskClass: "hg-risk-1w",
+      badgeClass: "portal-map-marker-1w",
+      textClass: "hg-c-red",
+      icon: "fa-triangle-exclamation"
+    };
+  }
+  if (item && (item.cum || 0) > 0) {
+    return {
+      key: "2W",
+      color: "#f97316",
+      stroke: "#c2410c",
+      fillOpacity: 0.34,
+      label: "Diệt lăng quăng 02 tuần/lần",
+      shortTag: "02w",
+      riskClass: "hg-risk-2w",
+      badgeClass: "portal-map-marker-2w",
+      textClass: "hg-c-orange",
+      icon: "fa-spray-can"
+    };
+  }
+  return {
+    key: "ZERO",
+    color: "#10b981",
+    stroke: "#047857",
+    fillOpacity: 0.38,
+    label: "Không có ca SXH từ đầu năm",
+    shortTag: "0 ca",
+    riskClass: "hg-risk-zero",
+    badgeClass: "portal-map-marker-0ca",
+    textClass: "hg-c-green",
+    icon: "fa-shield-heart"
+  };
+}
+
+function getWardPortalMetricMeta(item, ov, wk, cat) {
+  if (!item) return { badgeVal: "0", metricTitle: "Không có ca SXH 2026" };
+  if (ov === "sxh_4w") return { badgeVal: String(item.sum4w), metricTitle: "SXH 4 Tuần gần nhất" };
+  if (ov === "sxh_week") return { badgeVal: String(item.inWeek), metricTitle: `SXH Tuần ${wk}` };
+  if (ov === "sxh_cum") return { badgeVal: String(item.cum), metricTitle: "SXH Lũy kế 2026" };
+  if (ov === "sxh_rate") return { badgeVal: String(Math.round(item.rate)), metricTitle: "Tỷ suất / 100k dân" };
+  if (ov === "tcm_cum") return { badgeVal: String(item.tcmCum), metricTitle: "TCM Lũy kế 2026" };
+  if (ov === "odn_sxh") return { badgeVal: String(item.odn4w), metricTitle: "ODN SXH 4 Tuần" };
+  return {
+    badgeVal: cat.key === "1W" ? `01w (${item.odn4w})` : cat.shortTag,
+    metricTitle: "Chế độ Diệt lăng quăng"
+  };
+}
+
+function buildWardPortalPopupHtml(wardName, item, wk, metricTitle, badgeVal, cat) {
+  const safeDistrict = item ? item.district : "TP Đà Nẵng";
+  const safePop = item ? item.pop.toLocaleString("vi-VN") : "Đang cập nhật";
+  const safeWeek = item ? item.inWeek : 0;
+  const safeSum4w = item ? item.sum4w.toLocaleString("vi-VN") : "0";
+  const safeCum = item ? item.cum.toLocaleString("vi-VN") : "0";
+  const safeRate = item ? item.rate.toFixed(1) : "0.0";
+  const safeTcmCum = item ? item.tcmCum.toLocaleString("vi-VN") : "0";
+  const safeTcm4w = item ? item.tcm4w : 0;
+  const safeOdn4w = item ? item.odn4w : 0;
+  const safeOdnCum = item ? item.odnCum : 0;
+
+  return `
+    <div class="case-popup" style="min-width:235px;">
+      <div class="case-popup-header">
+        <span class="case-popup-title">${wardName}</span>
+        <span class="badge-disease" style="background:${cat.color}22; color:${cat.color}; border:1px solid ${cat.color};">
+          ${cat.label}
+        </span>
+      </div>
+      <div class="case-popup-body">
+        <div class="case-popup-row"><span class="case-popup-label">Khu vực / Dân số:</span><span class="case-popup-val">${safeDistrict} (${safePop})</span></div>
+        <div class="case-popup-row"><span class="case-popup-label">${metricTitle}:</span><span class="case-popup-val" style="font-weight:800; color:${cat.color};">${badgeVal}</span></div>
+        <div class="case-popup-row"><span class="case-popup-label">SXH Tuần ${wk} / 4 Tuần:</span><span class="case-popup-val"><b>${safeWeek}</b> ca / <b>${safeSum4w}</b> ca</span></div>
+        <div class="case-popup-row"><span class="case-popup-label">SXH Lũy kế / 100k:</span><span class="case-popup-val">${safeCum} ca (${safeRate})</span></div>
+        <div class="case-popup-row"><span class="case-popup-label">TCM Lũy kế / 4 Tuần:</span><span class="case-popup-val">${safeTcmCum} / ${safeTcm4w} ca</span></div>
+        <div class="case-popup-row"><span class="case-popup-label">ODN SXH (4T / Lũy kế):</span><span class="case-popup-val" style="color:#f43f5e; font-weight:700;">${safeOdn4w} ODN 4T / ${safeOdnCum} lũy kế</span></div>
+      </div>
+    </div>
+  `;
+}
 
 function renderHomeGisSection() {
   const wk = state.priorityWeek || getLatestPriorityWeek();
@@ -4267,14 +4390,20 @@ function renderHomeGisSection() {
     const cur = state.homeGisSelectedWard || "ALL";
     sel.innerHTML = `<option value="ALL">Tất cả ${metrics.length} Xã/Phường (Toàn TP Đà Nẵng)</option>` +
       metrics.map(m => {
-        const tag = m.isPriority20 ? "⚠️ 01w" : "✓ 02w";
-        return `<option value="${m.ward}" ${cur === m.ward ? "selected" : ""}>[${tag}] ${m.ward} (${m.sum4w.toLocaleString("vi-VN")} ca 4T • ${m.odn4w} ODN)</option>`;
+        const cat = getWardPolygonCategory(m);
+        return `<option value="${m.ward}" ${cur === m.ward ? "selected" : ""}>[${cat.shortTag}] ${m.ward} (${m.cum.toLocaleString("vi-VN")} ca SXH • ${m.odn4w} ODN)</option>`;
       }).join("");
   }
 
-  const count20 = metrics.filter(m => m.isPriority20).length;
+  const count1W = metrics.filter(m => m.isPriority20).length;
+  const count2W = metrics.filter(m => !m.isPriority20 && (m.cum || 0) > 0).length;
+  const countZero = metrics.filter(m => !m.isPriority20 && (m.cum || 0) === 0).length;
   const tab1w = document.querySelector('.hgl-tab[data-group="1W"]');
-  if (tab1w) tab1w.innerText = `01w (${count20})`;
+  const tab2w = document.querySelector('.hgl-tab[data-group="2W"]');
+  const tabZero = document.querySelector('.hgl-tab[data-group="ZERO"]');
+  if (tab1w) tab1w.innerText = `01w (${count1W})`;
+  if (tab2w) tab2w.innerText = `02w (${count2W})`;
+  if (tabZero) tabZero.innerText = `0 ca (${countZero})`;
 
   renderHomeGisWardDetail();
   renderHomeGisWardList();
@@ -4292,6 +4421,8 @@ function renderHomeGisWardDetail() {
 
   if (target === "ALL" || !metrics.some(m => m.ward === target)) {
     const p20 = metrics.filter(m => m.isPriority20);
+    const p2w = metrics.filter(m => !m.isPriority20 && (m.cum || 0) > 0);
+    const pZero = metrics.filter(m => !m.isPriority20 && (m.cum || 0) === 0);
     const total4wSxh = metrics.reduce((s, m) => s + (m.sum4w || 0), 0);
     const total4wOdn = metrics.reduce((s, m) => s + (m.odn4w || 0), 0);
     const pendingOdn = allOdns.filter(o => o.status === "PENDING").length;
@@ -4304,28 +4435,28 @@ function renderHomeGisWardDetail() {
           <div class="hg-ward-title">Toàn TP Đà Nẵng (${metrics.length} Xã/Phường)</div>
           <div class="hg-ward-sub">Báo cáo Tuần ${wk} • Đã đồng bộ Google Sheets</div>
         </div>
-        <span class="hg-risk-badge hg-risk-1w"><i class="fa-solid fa-triangle-exclamation"></i> ${p20.length} vùng 01w</span>
+        <span class="hg-risk-badge hg-risk-1w"><i class="fa-solid fa-layer-group"></i> Đỏ ${p20.length} • Cam ${p2w.length} • Xanh ${pZero.length}</span>
       </div>
       <div class="hg-metrics-grid">
         <div class="hg-metric-box">
-          <div class="hg-m-lbl">Ra quân 01 tuần/lần</div>
-          <div class="hg-m-val" style="color:#ef4444;">${p20.length} xã/phường</div>
-          <div class="hg-m-sub">Nguy cơ cao diệt LQ/BG</div>
+          <div class="hg-m-lbl">Đỏ: Diệt LQ 01 tuần/lần</div>
+          <div class="hg-m-val hg-c-red">${p20.length} xã/phường</div>
+          <div class="hg-m-sub">Nhóm 20 địa bàn trọng điểm</div>
         </div>
         <div class="hg-metric-box">
-          <div class="hg-m-lbl">Ra quân 02 tuần/lần</div>
-          <div class="hg-m-val" style="color:#10b981;">${metrics.length - p20.length} xã/phường</div>
-          <div class="hg-m-sub">Duy trì giám sát định kỳ</div>
+          <div class="hg-m-lbl">Cam 02w / Xanh 0 ca SXH</div>
+          <div class="hg-m-val"><span class="hg-c-orange">${p2w.length}</span> / <span class="hg-c-green">${pZero.length}</span> xã</div>
+          <div class="hg-m-sub">Cam: có ca SXH • Xanh: 0 ca từ đầu năm</div>
         </div>
         <div class="hg-metric-box">
           <div class="hg-m-lbl">SXH 4 Tuần gần nhất</div>
-          <div class="hg-m-val" style="color:#f97316;">${total4wSxh.toLocaleString("vi-VN")} ca</div>
+          <div class="hg-m-val hg-c-orange">${total4wSxh.toLocaleString("vi-VN")} ca</div>
           <div class="hg-m-sub">${total4wOdn.toLocaleString("vi-VN")} ODN trong 4 tuần</div>
         </div>
         <div class="hg-metric-box">
           <div class="hg-m-lbl">Ổ dịch nhỏ (ODN SXH)</div>
           <div class="hg-m-val">${allOdns.length.toLocaleString("vi-VN")} ổ</div>
-          <div class="hg-m-sub">Chưa XL: <b style="color:#ef4444;">${pendingOdn}</b> • L1: ${done1Odn} • L2: ${done2Odn}</div>
+          <div class="hg-m-sub">Chưa XL: <b class="hg-c-red">${pendingOdn}</b> • L1: ${done1Odn} • L2: ${done2Odn}</div>
         </div>
       </div>
     `;
@@ -4333,6 +4464,7 @@ function renderHomeGisWardDetail() {
   }
 
   const item = metrics.find(m => m.ward === target);
+  const cat = getWardPolygonCategory(item);
   const rankIdx = metrics.slice().sort((a, b) => b.cum - a.cum).findIndex(m => m.ward === target) + 1;
   const wardOdns = allOdns.filter(o => o.ward === target);
   const wPending = wardOdns.filter(o => o.status === "PENDING").length;
@@ -4345,15 +4477,15 @@ function renderHomeGisWardDetail() {
         <div class="hg-ward-title">${item.ward}</div>
         <div class="hg-ward-sub">Khu vực ${item.district} • Dân số: ${item.pop.toLocaleString("vi-VN")} • Hạng #${rankIdx}/${metrics.length}</div>
       </div>
-      <span class="hg-risk-badge ${item.isPriority20 ? "hg-risk-1w" : "hg-risk-2w"}">
-        <i class="fa-solid ${item.isPriority20 ? "fa-triangle-exclamation" : "fa-circle-check"}"></i>
-        ${item.isPriority20 ? "Ra quân 01 tuần/lần" : "Ra quân 02 tuần/lần"}
+      <span class="hg-risk-badge ${cat.riskClass}">
+        <i class="fa-solid ${cat.icon}"></i>
+        ${cat.label}
       </span>
     </div>
     <div class="hg-metrics-grid">
       <div class="hg-metric-box">
         <div class="hg-m-lbl">SXH 4 Tuần / Tuần ${wk}</div>
-        <div class="hg-m-val" style="color:#f97316;">${item.sum4w.toLocaleString("vi-VN")} ca</div>
+        <div class="hg-m-val ${item.cum === 0 ? "hg-c-green" : "hg-c-orange"}">${item.sum4w.toLocaleString("vi-VN")} ca</div>
         <div class="hg-m-sub">Tuần ${wk}: <b>${item.inWeek.toLocaleString("vi-VN")}</b> • ODN 4T: <b>${item.odn4w}</b></div>
       </div>
       <div class="hg-metric-box">
@@ -4363,12 +4495,12 @@ function renderHomeGisWardDetail() {
       </div>
       <div class="hg-metric-box">
         <div class="hg-m-lbl">Tay Chân Miệng (TCM)</div>
-        <div class="hg-m-val" style="color:#d97706;">${item.tcmCum.toLocaleString("vi-VN")} ca</div>
+        <div class="hg-m-val hg-c-orange">${item.tcmCum.toLocaleString("vi-VN")} ca</div>
         <div class="hg-m-sub">Tuần ${wk}: <b>${item.tcmWeek}</b> • 4T: <b>${item.tcm4w}</b></div>
       </div>
       <div class="hg-metric-box">
         <div class="hg-m-lbl">Tiến độ ODN (${wardOdns.length} ghim)</div>
-        <div class="hg-m-val" style="color:${wPending > 0 ? "#ef4444" : "#10b981"};">${wPending > 0 ? `${wPending} chưa XL` : "Đạt 100%"}</div>
+        <div class="hg-m-val ${wPending > 0 ? "hg-c-red" : "hg-c-green"}">${wPending > 0 ? `${wPending} chưa XL` : "Đạt 100%"}</div>
         <div class="hg-m-sub">L1: ${wDone1} • L2: ${wDone2} • Báo cáo lũy kế: ${item.odnCum}</div>
       </div>
     </div>
@@ -4384,7 +4516,8 @@ function renderHomeGisWardList() {
   const query = normalizeVnSearch(document.getElementById("home-gis-ward-search")?.value || "");
 
   if (group === "1W") metrics = metrics.filter(m => m.isPriority20);
-  else if (group === "2W") metrics = metrics.filter(m => !m.isPriority20);
+  else if (group === "2W") metrics = metrics.filter(m => !m.isPriority20 && (m.cum || 0) > 0);
+  else if (group === "ZERO") metrics = metrics.filter(m => !m.isPriority20 && (m.cum || 0) === 0);
 
   if (query) {
     metrics = metrics.filter(m => normalizeVnSearch(m.ward + " " + m.district).includes(query));
@@ -4396,18 +4529,24 @@ function renderHomeGisWardList() {
     : metrics.map(m => {
         const safeWard = m.ward.replace(/'/g, "\\'");
         const active = state.homeGisSelectedWard === m.ward ? "active" : "";
+        const cat = getWardPolygonCategory(m);
         let metricHtml = "";
-        if (ov === "sxh_week") metricHtml = `<span style="color:#f97316;">${m.inWeek} ca T${wk}</span>`;
-        else if (ov === "sxh_cum") metricHtml = `<span>${m.cum.toLocaleString("vi-VN")} lũy kế</span>`;
-        else if (ov === "sxh_rate") metricHtml = `<span style="color:#38bdf8;">${m.rate.toFixed(1)} /100k</span>`;
-        else if (ov === "tcm_cum") metricHtml = `<span style="color:#d97706;">${m.tcmCum.toLocaleString("vi-VN")} TCM</span>`;
-        else if (ov === "odn_sxh") metricHtml = `<span style="color:#f43f5e;">${m.odn4w} ODN 4T</span>`;
-        else metricHtml = `<span style="color:${m.isPriority20 ? "#ef4444" : "#10b981"};">${m.isPriority20 ? `01w • ${m.odn4w} ODN` : `02w • ${m.sum4w} ca`}</span>`;
+        if (ov === "sxh_week") metricHtml = `<span class="${cat.textClass}">${m.inWeek} ca T${wk}</span>`;
+        else if (ov === "sxh_cum") metricHtml = `<span class="${cat.textClass}">${m.cum.toLocaleString("vi-VN")} lũy kế</span>`;
+        else if (ov === "sxh_rate") metricHtml = `<span style="color:#0284c7;">${m.rate.toFixed(1)} /100k</span>`;
+        else if (ov === "tcm_cum") metricHtml = `<span class="hg-c-orange">${m.tcmCum.toLocaleString("vi-VN")} TCM</span>`;
+        else if (ov === "odn_sxh") metricHtml = `<span class="hg-c-red">${m.odn4w} ODN 4T</span>`;
+        else {
+          const rightLabel = cat.key === "1W"
+            ? `01w • ${m.odn4w} ODN`
+            : (cat.key === "2W" ? `02w • ${m.cum} ca` : `0 ca SXH`);
+          metricHtml = `<span class="${cat.textClass}">${rightLabel}</span>`;
+        }
 
         return `
           <button type="button" class="hg-ward-row ${active}" onclick="focusWardOnHomeGis('${safeWard}', false)">
             <div>
-              <div class="hg-wr-name">${m.ward}</div>
+              <div class="hg-wr-name"><span style="display:inline-block;width:8px;height:8px;border-radius:999px;background:${cat.color};margin-right:5px;"></span>${m.ward}</div>
               <div class="hg-wr-sub">${m.district} • 4T: ${m.sum4w.toLocaleString("vi-VN")} ca, ${m.odn4w} ODN</div>
             </div>
             <div class="hg-wr-val">${metricHtml}</div>
@@ -4415,6 +4554,101 @@ function renderHomeGisWardList() {
       }).join("");
 }
 window.renderHomeGisWardList = renderHomeGisWardList;
+
+function renderWardPolygonsLayer() {
+  if (!layerGroups.wardPolygons || !map) return;
+  layerGroups.wardPolygons.clearLayers();
+
+  const chkPoly = document.getElementById("chk-layer-ward-polys");
+  if (chkPoly && !chkPoly.checked) {
+    if (map.hasLayer(layerGroups.wardPolygons)) map.removeLayer(layerGroups.wardPolygons);
+    return;
+  }
+  if (!map.hasLayer(layerGroups.wardPolygons)) map.addLayer(layerGroups.wardPolygons);
+
+  const geo = window.DANANG_WARDS_GEO;
+  if (!geo || !Array.isArray(geo.features) || geo.features.length === 0) return;
+
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  const metrics = getPriorityWardsMetrics(wk);
+  const metricByWard = new Map();
+  metrics.forEach(m => metricByWard.set(m.ward, m));
+
+  const ov = state.homeGisOverlay || "campaign";
+  const selectedWard = state.homeGisSelectedWard || "ALL";
+  const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+
+  let wardGeoLayer = null;
+  const computeFeatureStyle = (wardName) => {
+    const item = metricByWard.get(wardName);
+    const cat = getWardPolygonCategory(item);
+    const isSel = selectedWard === wardName;
+    const outOfScope = Boolean(userScopeWard && userScopeWard !== "ALL" && wardName !== userScopeWard);
+    return {
+      color: isSel ? "#facc15" : cat.stroke,
+      weight: isSel ? 3.2 : (cat.key === "1W" ? 1.8 : 1.1),
+      opacity: outOfScope ? 0.25 : 0.92,
+      fillColor: cat.color,
+      fillOpacity: outOfScope ? 0.06 : (isSel ? 0.6 : cat.fillOpacity),
+      wardName
+    };
+  };
+
+  wardGeoLayer = L.geoJSON(geo, {
+    style: (feature) => computeFeatureStyle(feature?.properties?.ward || ""),
+    onEachFeature: (feature, layer) => {
+      const wardName = feature?.properties?.ward || "";
+      const item = metricByWard.get(wardName);
+      const cat = getWardPolygonCategory(item);
+      const { badgeVal, metricTitle } = getWardPortalMetricMeta(item, ov, wk, cat);
+
+      layer.bindTooltip(
+        `<div style="font-weight:800; margin-bottom:2px;">${wardName}</div>` +
+        `<div style="display:flex; align-items:center; gap:5px; font-weight:700; color:${cat.color};">` +
+        `<span style="display:inline-block;width:8px;height:8px;border-radius:999px;background:${cat.color};"></span>${cat.label}</div>` +
+        `<div style="margin-top:2px; font-size:0.7rem;">SXH lũy kế: <b>${item ? item.cum.toLocaleString("vi-VN") : 0}</b> ca • 4T: <b>${item ? item.sum4w.toLocaleString("vi-VN") : 0}</b> • ODN: <b>${item ? item.odn4w : 0}</b></div>`,
+        { sticky: true, className: "ward-poly-tooltip", direction: "top", opacity: 0.96 }
+      );
+
+      layer.bindPopup(buildWardPortalPopupHtml(wardName, item, wk, metricTitle, badgeVal, cat));
+
+      layer.on("mouseover", () => {
+        const cur = computeFeatureStyle(wardName);
+        layer.setStyle({
+          color: "#facc15",
+          weight: Math.max(cur.weight, 2.5),
+          fillOpacity: Math.min(0.68, cur.fillOpacity + 0.16)
+        });
+        if (typeof layer.bringToFront === "function") layer.bringToFront();
+      });
+
+      layer.on("mouseout", () => {
+        if (wardGeoLayer && typeof wardGeoLayer.resetStyle === "function") {
+          wardGeoLayer.resetStyle(layer);
+        }
+      });
+
+      layer.on("click", () => {
+        state.homeGisSelectedWard = wardName;
+        const sel = document.getElementById("home-gis-ward-select");
+        if (sel && Array.from(sel.options).some(o => o.value === wardName)) sel.value = wardName;
+        renderHomeGisWardDetail();
+        renderHomeGisWardList();
+        if (wardGeoLayer) {
+          wardGeoLayer.eachLayer(l => {
+            const w = l.feature?.properties?.ward || "";
+            l.setStyle(computeFeatureStyle(w));
+          });
+        }
+      });
+    }
+  });
+
+  wardGeoLayer.addTo(layerGroups.wardPolygons);
+  if (typeof wardGeoLayer.bringToBack === "function") {
+    wardGeoLayer.bringToBack();
+  }
+}
 
 function renderPortalOverlayLayer() {
   if (!layerGroups.portalWards || !map) return;
@@ -4433,79 +4667,43 @@ function renderPortalOverlayLayer() {
   const ov = state.homeGisOverlay || "campaign";
   const selectedWard = state.homeGisSelectedWard || "ALL";
   const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+  const hasWardPolys = Boolean(
+    window.DANANG_WARDS_GEO &&
+    document.getElementById("chk-layer-ward-polys")?.checked !== false
+  );
 
   metrics.forEach(item => {
     if (userScopeWard && userScopeWard !== "ALL" && item.ward !== userScopeWard) return;
     const coords = coordsMap[item.ward];
     if (!coords || coords.length !== 2) return;
 
-    const isHigh = item.isPriority20;
+    const cat = getWardPolygonCategory(item);
     const isSel = (selectedWard === item.ward);
-    const baseRadius = ov === "campaign"
-      ? (isHigh ? 1300 : 650)
-      : Math.min(2000, Math.max(480, 420 + (ov === "sxh_cum" ? item.cum * 0.65 : (ov === "sxh_rate" ? item.rate * 0.55 : item.sum4w * 1.4))));
-    const zoneColor = isHigh ? "#dc2626" : "#0ea5e9";
 
-    const zoneCircle = L.circle(coords, {
-      radius: isSel ? Math.max(baseRadius, 1400) : baseRadius,
-      color: isSel ? "#facc15" : zoneColor,
-      weight: isSel ? 2.5 : (isHigh ? 1.8 : 1.0),
-      dashArray: isHigh ? "" : "4, 4",
-      fillColor: zoneColor,
-      fillOpacity: isSel ? 0.24 : (isHigh ? 0.17 : 0.07)
-    });
-    zoneCircle.addTo(layerGroups.portalWards);
-
-    let badgeVal = "";
-    let metricTitle = "";
-    if (ov === "sxh_4w") {
-      badgeVal = String(item.sum4w);
-      metricTitle = "SXH 4 Tuần gần nhất";
-    } else if (ov === "sxh_week") {
-      badgeVal = String(item.inWeek);
-      metricTitle = `SXH Tuần ${wk}`;
-    } else if (ov === "sxh_cum") {
-      badgeVal = String(item.cum);
-      metricTitle = "SXH Lũy kế 2026";
-    } else if (ov === "sxh_rate") {
-      badgeVal = String(Math.round(item.rate));
-      metricTitle = "Tỷ suất / 100k dân";
-    } else if (ov === "tcm_cum") {
-      badgeVal = String(item.tcmCum);
-      metricTitle = "TCM Lũy kế 2026";
-    } else if (ov === "odn_sxh") {
-      badgeVal = String(item.odn4w);
-      metricTitle = "ODN SXH 4 Tuần";
-    } else {
-      badgeVal = isHigh ? `01w (${item.odn4w})` : "02w";
-      metricTitle = "Chế độ Ra quân Diệt LQ";
+    // Chỉ vẽ vòng tròn fallback khi tắt lớp Polygon ranh giới 94 xã/phường
+    if (!hasWardPolys) {
+      const baseRadius = ov === "campaign"
+        ? (cat.key === "1W" ? 1300 : 650)
+        : Math.min(2000, Math.max(480, 420 + (ov === "sxh_cum" ? item.cum * 0.65 : (ov === "sxh_rate" ? item.rate * 0.55 : item.sum4w * 1.4))));
+      L.circle(coords, {
+        radius: isSel ? Math.max(baseRadius, 1400) : baseRadius,
+        color: isSel ? "#facc15" : cat.color,
+        weight: isSel ? 2.5 : (cat.key === "1W" ? 1.8 : 1.0),
+        dashArray: cat.key === "1W" ? "" : "4, 4",
+        fillColor: cat.color,
+        fillOpacity: isSel ? 0.24 : (cat.key === "1W" ? 0.17 : 0.09)
+      }).addTo(layerGroups.portalWards);
     }
 
-    const showBadge = (ov !== "campaign") || isHigh || isSel || item.sum4w >= 120;
-    const size = isHigh || isSel ? (ov === "campaign" ? [56, 22] : [44, 22]) : [34, 20];
-    const popupHtml = `
-      <div class="case-popup" style="min-width:225px;">
-        <div class="case-popup-header">
-          <span class="case-popup-title">${item.ward}</span>
-          <span class="badge-disease" style="background:${isHigh ? "rgba(239,68,68,0.18)" : "rgba(16,185,129,0.18)"}; color:${isHigh ? "#ef4444" : "#10b981"}; border:1px solid ${isHigh ? "#ef4444" : "#10b981"};">
-            ${isHigh ? "Ra quân 01 tuần/lần" : "Ra quân 02 tuần/lần"}
-          </span>
-        </div>
-        <div class="case-popup-body">
-          <div class="case-popup-row"><span class="case-popup-label">Khu vực / Dân số:</span><span class="case-popup-val">${item.district} (${item.pop.toLocaleString("vi-VN")})</span></div>
-          <div class="case-popup-row"><span class="case-popup-label">${metricTitle}:</span><span class="case-popup-val" style="font-weight:800; color:#38bdf8;">${badgeVal}</span></div>
-          <div class="case-popup-row"><span class="case-popup-label">SXH Tuần ${wk} / 4 Tuần:</span><span class="case-popup-val"><b>${item.inWeek}</b> ca / <b>${item.sum4w.toLocaleString("vi-VN")}</b> ca</span></div>
-          <div class="case-popup-row"><span class="case-popup-label">SXH Lũy kế / 100k:</span><span class="case-popup-val">${item.cum.toLocaleString("vi-VN")} ca (${item.rate.toFixed(1)})</span></div>
-          <div class="case-popup-row"><span class="case-popup-label">TCM Lũy kế / 4 Tuần:</span><span class="case-popup-val">${item.tcmCum.toLocaleString("vi-VN")} / ${item.tcm4w} ca</span></div>
-          <div class="case-popup-row"><span class="case-popup-label">ODN SXH (4T / Lũy kế):</span><span class="case-popup-val" style="color:#f43f5e; font-weight:700;">${item.odn4w} ODN 4T / ${item.odnCum} lũy kế</span></div>
-        </div>
-      </div>
-    `;
+    const { badgeVal, metricTitle } = getWardPortalMetricMeta(item, ov, wk, cat);
+    const showBadge = (ov !== "campaign") || cat.key === "1W" || cat.key === "ZERO" || isSel || item.sum4w >= 120;
+    const size = cat.key === "1W" || isSel ? (ov === "campaign" ? [56, 22] : [44, 22]) : [38, 20];
+    const popupHtml = buildWardPortalPopupHtml(item.ward, item, wk, metricTitle, badgeVal, cat);
 
     if (showBadge) {
       const icon = L.divIcon({
         className: "portal-ward-divicon",
-        html: `<div class="portal-map-marker-badge ${isHigh ? "portal-map-marker-1w" : "portal-map-marker-2w"} ${isSel ? "portal-map-marker-selected" : ""}" style="min-width:${size[0]}px; height:${size[1]}px; padding:0 6px; font-size:10px;">${badgeVal}</div>`,
+        html: `<div class="portal-map-marker-badge ${cat.badgeClass} ${isSel ? "portal-map-marker-selected" : ""}" style="min-width:${size[0]}px; height:${size[1]}px; padding:0 6px; font-size:10px;">${badgeVal}</div>`,
         iconSize: size,
         iconAnchor: [size[0] / 2, size[1] / 2]
       });
@@ -4523,9 +4721,9 @@ function renderPortalOverlayLayer() {
       const dot = L.circleMarker(coords, {
         radius: 4.5,
         color: "#ffffff",
-        weight: 1,
-        fillColor: zoneColor,
-        fillOpacity: 0.78,
+        weight: 1.2,
+        fillColor: cat.color,
+        fillOpacity: 0.9,
         wardName: item.ward
       });
       dot.bindPopup(popupHtml);
@@ -4867,7 +5065,7 @@ function initUIEvents() {
   });
 
   // Layer Switcher Checkboxes (Hiển thị theo lớp dịch bệnh SXH, TCM, Portal & Lớp bổ trợ)
-  ["chk-layer-portal", "chk-layer-sxh", "chk-layer-tcm", "chk-layer-other"].forEach(chkId => {
+  ["chk-layer-ward-polys", "chk-layer-portal", "chk-layer-sxh", "chk-layer-tcm", "chk-layer-other"].forEach(chkId => {
     const el = document.getElementById(chkId);
     if (el) {
       el.addEventListener("change", () => updateEpidemiologyLayers());

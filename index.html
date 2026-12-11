@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=4.1.0">
+  <link rel="stylesheet" href="styles.css?v=4.2.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
@@ -1017,24 +1017,8 @@
             </div>
           </div>
 
-          <!-- 5 THẺ CHỈ SỐ KPI NEON GLASSMORPHISM (SỐ LIỆU 2026 TỔNG HỢP BÁO CÁO GIÁM SÁT DỊCH TỄ HỢP NHẤT) -->
+          <!-- 5 THẺ CHỈ SỐ KPI NEON GLASSMORPHISM (SẮP XẾP: SXH -> TCM -> TỔNG CA MẮC -> ODN -> TỶ LỆ) -->
           <div class="guest-kpi-grid">
-            <div class="kpi-glass-card kpi-glow-cyan">
-              <div class="kpi-icon-box cyan-glow">
-                <i class="fa-solid fa-viruses"></i>
-              </div>
-              <div class="kpi-meta">
-                <span class="kpi-title">TỔNG CA DỊCH BỆNH (2026)</span>
-                <span id="guest-kpi-total" class="kpi-number">21.883</span>
-                <div class="kpi-sub-line">
-                  <i class="fa-solid fa-calendar-check" style="color:var(--accent-cyan);"></i> <span id="guest-kpi-wk-lbl">Tuần 49</span>: <b id="guest-kpi-w48-total">2.144</b> ca
-                </div>
-                <span id="guest-kpi-area-desc" class="kpi-trend trend-cyan">
-                  <i class="fa-solid fa-map-location-dot"></i> 94 Xã/Phường • 2.866.101 dân
-                </span>
-              </div>
-            </div>
-
             <div class="kpi-glass-card kpi-glow-orange">
               <div class="kpi-icon-box orange-glow">
                 <i class="fa-solid fa-mosquito"></i>
@@ -1063,6 +1047,22 @@
                 </div>
                 <span class="kpi-trend trend-yellow" id="guest-kpi-tcm-trend" title="So với 1.982 ca cùng kỳ 2025">
                   <i class="fa-solid fa-arrow-trend-up"></i> Gấp 2,4 lần cùng kỳ 2025
+                </span>
+              </div>
+            </div>
+
+            <div class="kpi-glass-card kpi-glow-cyan">
+              <div class="kpi-icon-box cyan-glow">
+                <i class="fa-solid fa-viruses"></i>
+              </div>
+              <div class="kpi-meta">
+                <span class="kpi-title">TỔNG CA DỊCH BỆNH (2026)</span>
+                <span id="guest-kpi-total" class="kpi-number">21.883</span>
+                <div class="kpi-sub-line">
+                  <i class="fa-solid fa-calendar-check" style="color:var(--accent-cyan);"></i> <span id="guest-kpi-wk-lbl">Tuần 49</span>: <b id="guest-kpi-w48-total">2.144</b> ca
+                </div>
+                <span id="guest-kpi-area-desc" class="kpi-trend trend-cyan">
+                  <i class="fa-solid fa-map-location-dot"></i> 94 Xã/Phường • 2.866.101 dân
                 </span>
               </div>
             </div>
@@ -1135,14 +1135,17 @@
               </div>
             </div>
 
-            <!-- BIỂU ĐỒ CƠ CẤU CÁC NHÓM BỆNH -->
+            <!-- BIỂU ĐỒ SXH THEO NĂM (SHEET GRAPH - FETP) -->
             <div class="chart-glass-panel panel-disease">
-              <div class="panel-header">
+              <div class="panel-header" style="flex-wrap:wrap; gap:0.5rem;">
                 <div>
-                  <div class="panel-tag"><i class="fa-solid fa-chart-pie"></i> CƠ CẤU DỊCH BỆNH 2026</div>
-                  <h3 class="panel-title">Tỉ Lệ Mắc SXH & Tay Chân Miệng</h3>
+                  <div class="panel-tag"><i class="fa-solid fa-chart-column" style="color:#f97316;"></i> DỊCH TỄ HỌC THỰC ĐỊA (FETP)</div>
+                  <h3 class="panel-title">Biểu Đồ SXH Theo Năm (2016 – 2026)</h3>
+                  <div id="guest-fetp-subtitle" style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
+                    Dịch tễ học SXH (Theo HD chương trình dịch tễ học thực địa VN) FETP
+                  </div>
                 </div>
-                <span class="badge-accent">CDC Đà Nẵng</span>
+                <span class="badge-accent" id="guest-fetp-avg-badge">TB 2020–2025: 4.945 ca/năm</span>
               </div>
               <div class="panel-body chart-container-disease">
                 <canvas id="guest-chart-disease"></canvas>
@@ -1151,17 +1154,34 @@
 
           </div>
 
-          <!-- TIÊU ĐIỂM DỊCH TỄ TUẦN MỚI NHẤT & ĐIỂM NÓNG XÃ/PHƯỜNG -->
-          <div class="chart-glass-panel panel-hotspots">
-            <div class="panel-header">
+          <!-- TIÊU ĐIỂM ĐIỂM NÓNG VỀ DỊCH BỆNH (1 TUẦN / 2 TUẦN / 4 TUẦN) DÀNH CHO LÃNH ĐẠO CHỈ ĐẠO -->
+          <div class="chart-glass-panel panel-hotspots" id="panel-executive-hotspots">
+            <div class="panel-header" style="flex-wrap:wrap; gap:0.75rem; align-items:center;">
               <div>
-                <div class="panel-tag" id="guest-hotspots-tag"><i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> GIÁM SÁT TRỌNG ĐIỂM TUẦN 49</div>
-                <h3 class="panel-title">Tiêu Điểm Điểm Nóng Dịch Bệnh Tại Các Xã / Phường (Năm 2026)</h3>
+                <div class="panel-tag" id="guest-hotspots-tag"><i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> ĐIỂM NÓNG VỀ DỊCH BỆNH • CHỈ ĐẠO ĐIỀU HÀNH</div>
+                <h3 class="panel-title">Điểm Nóng Về Dịch Bệnh Theo Khu Vực (Tuần qua / 2 Tuần / 4 Tuần)</h3>
+                <div style="font-size:0.73rem; color:var(--text-muted); margin-top:2px;">
+                  Tổng hợp trực quan theo từng khu vực đường phố / Tổ dân phố giúp Lãnh đạo nắm nhanh tình hình và chỉ đạo xử lý
+                </div>
               </div>
-              <span class="badge-live-pulse"><i class="fa-solid fa-circle-dot"></i> Dữ Liệu Thực Tế CDC</span>
+              <div class="hotspot-exec-controls">
+                <div class="view-mode-pills">
+                  <button type="button" id="btn-hotwin-1" class="trend-tab-btn active" onclick="setExecutiveHotspotWindow(1)">Tuần qua</button>
+                  <button type="button" id="btn-hotwin-2" class="trend-tab-btn" onclick="setExecutiveHotspotWindow(2)">2 Tuần qua</button>
+                  <button type="button" id="btn-hotwin-4" class="trend-tab-btn" onclick="setExecutiveHotspotWindow(4)">4 Tuần qua</button>
+                </div>
+                <div class="view-mode-pills">
+                  <button type="button" id="btn-hotdis-ALL" class="trend-tab-btn active" onclick="setExecutiveHotspotDisease('ALL')">SXH + TCM</button>
+                  <button type="button" id="btn-hotdis-SXH" class="trend-tab-btn" onclick="setExecutiveHotspotDisease('SXH')">Chỉ SXH</button>
+                  <button type="button" id="btn-hotdis-TCM" class="trend-tab-btn" onclick="setExecutiveHotspotDisease('TCM')">Chỉ TCM</button>
+                </div>
+              </div>
             </div>
             <div class="panel-body">
-              <div class="hotspots-grid">
+              <div id="executive-hotspot-summary" class="exec-hotspot-summary"></div>
+              <div id="executive-hotspot-areas" class="exec-hotspot-areas-grid"></div>
+
+              <div class="hotspots-grid" style="margin-top:1rem;">
                 
                 <!-- Cột 1: Top Ca Mắc Mới Trong Tuần (SXH) -->
                 <div class="hotspot-column-card">
@@ -1274,20 +1294,20 @@
             </div>
           </div>
 
-          <!-- MỤC MỚI 2: MỤC VI - CÁC CHIẾN DỊCH DIỆT LĂNG QUĂNG, BỌ GẬY (01 TUẦN/LẦN vs 02 TUẦN/LẦN) -->
+          <!-- MỤC VI: CHIẾN DỊCH RA QUÂN DIỆT LĂNG QUĂNG 02 TUẦN/LẦN (BIỂU ĐỒ NGANG MỨC ĐỘ CẢNH BÁO NGUY CƠ) -->
           <div id="panel-campaign-muc-vi" class="chart-glass-panel panel-campaign-muc-vi">
             <div class="panel-header" style="flex-wrap:wrap; gap:0.75rem; align-items:center;">
               <div>
-                <div class="panel-tag"><i class="fa-solid fa-broom" style="color:#10b981;"></i> MỤC VI BÁO CÁO • PHÂN NHÓM TẦN SUẤT RA QUÂN DIỆT LĂNG QUĂNG, BỌ GẬY</div>
-                <h3 class="panel-title">Phân Loại Địa Phương Tổ Chức Chiến Dịch Diệt Lăng Quăng, Bọ Gậy (<span id="campaign-week-badge">Tuần 49</span>)</h3>
+                <div class="panel-tag"><i class="fa-solid fa-broom" style="color:#10b981;"></i> MỤC VI BÁO CÁO • TẦN SUẤT RA QUÂN DIỆT LĂNG QUĂNG, BỌ GẬY</div>
+                <h3 class="panel-title">Chiến Dịch Ra Quân Diệt Lăng Quăng 02 Tuần / Lần Theo Mức Độ Nguy Cơ (<span id="campaign-week-badge">Tuần 49</span>)</h3>
                 <div style="font-size:0.73rem; color:var(--text-muted); margin-top:2px;">
-                  Nhóm I đồng bộ tự động từ <b>20 địa bàn trọng điểm</b> (ra quân 01 tuần/lần) • Nhóm II gồm các xã, phường còn lại (ra quân 02 tuần/lần)
+                  Hiển thị dạng thanh ngang mức độ cảnh báo nguy cơ theo số ca SXH &amp; ODN tại các xã/phường ra quân 02 tuần/lần (<b id="campaign-count-2w">73 xã/phường</b>)
                 </div>
               </div>
               <div class="campaign-tools-bar">
                 <div class="campaign-search-wrap">
                   <i class="fa-solid fa-magnifying-glass"></i>
-                  <input type="text" id="campaign-search-input" class="form-input campaign-search-input" placeholder="Tìm nhanh xã/phường thuộc nhóm nào..." oninput="renderCampaignMucVI()">
+                  <input type="text" id="campaign-search-input" class="form-input campaign-search-input" placeholder="Tìm nhanh xã/phường..." oninput="renderCampaignMucVI()">
                 </div>
                 <button type="button" class="btn-campaign-source" onclick="toggleCampaignSheetConfig()" title="Liên kết nguồn dữ liệu báo cáo chiến dịch diệt lăng quăng trực tuyến">
                   <i class="fa-solid fa-link"></i> Nguồn chiến dịch trực tuyến
@@ -1301,7 +1321,7 @@
                   <i class="fa-solid fa-database"></i> Cấu hình nguồn dữ liệu Chiến dịch diệt lăng quăng (Mục VI)
                 </span>
                 <span id="campaign-sync-status" style="font-size:0.7rem; color:var(--text-muted);">
-                  Đang đồng bộ tự động từ 20 địa bàn trọng điểm tuần đang chọn
+                  Đang đồng bộ danh sách các địa phương duy trì ra quân 02 tuần/lần
                 </span>
               </div>
               <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
@@ -1313,32 +1333,7 @@
               </div>
             </div>
             <div class="panel-body">
-              <div class="campaign-split-grid">
-                <!-- NHÓM I: RA QUÂN 01 TUẦN/LẦN -->
-                <div class="campaign-group-card group-weekly-1">
-                  <div class="campaign-group-header header-1w">
-                    <div>
-                      <div class="cg-code">I. NHÓM ƯU TIÊN CAO • RA QUÂN 01 TUẦN / LẦN</div>
-                      <div class="cg-title">CÁC ĐỊA PHƯƠNG CÓ SỐ CA MẮC / Ổ DỊCH CAO, PHẢI RA QUÂN 01 TUẦN/LẦN</div>
-                    </div>
-                    <span class="cg-count-badge badge-1w" id="campaign-count-1w">20 xã/phường</span>
-                  </div>
-                  <div class="campaign-list-box" id="campaign-list-1w">
-                  </div>
-                </div>
-
-                <!-- NHÓM II: RA QUÂN 02 TUẦN/LẦN -->
-                <div class="campaign-group-card group-weekly-2">
-                  <div class="campaign-group-header header-2w">
-                    <div>
-                      <div class="cg-code">II. NHÓM DUY TRÌ PHÒNG NGỪA • RA QUÂN 02 TUẦN / LẦN</div>
-                      <div class="cg-title">CÁC ĐỊA PHƯƠNG CÒN LẠI, RA QUÂN 02 TUẦN/LẦN</div>
-                    </div>
-                    <span class="cg-count-badge badge-2w" id="campaign-count-2w">73 xã/phường</span>
-                  </div>
-                  <div class="campaign-list-box" id="campaign-list-2w">
-                  </div>
-                </div>
+              <div id="campaign-list-2w" class="risk-district-grid campaign-risk-grid" style="max-height:460px; overflow-y:auto; padding-right:4px;">
               </div>
             </div>
           </div>
@@ -1473,39 +1468,44 @@
       <!-- BẢNG ĐIỀU KHIỂN LỚP BẢN ĐỒ (TOP RIGHT) -->
       <div id="gis-layer-control" class="layer-card-control" style="display:none;">
         <div class="layer-control-title">
-          <span>LỚP DỮ LIỆU BẢN ĐỒ GIS</span>
+          <span>BẢN ĐỒ GOOGLE &amp; LỚP DỊCH BỆNH</span>
           <i class="fa-solid fa-layer-group" style="color:var(--accent-cyan);"></i>
         </div>
 
-        <!-- Lựa chọn bản đồ nền (Miễn phí 100%, không cần API Key) -->
-        <div style="margin-bottom:0.6rem;">
-          <select id="select-basemap" class="form-select" style="width:100%; font-size:0.72rem; padding:0.3rem 0.5rem;">
-            <option value="google_street" selected>Bản đồ Google Maps (Chi tiết/Tiếng Việt)</option>
-            <option value="google_hybrid">Google Maps Vệ tinh + Tên đường</option>
-            <option value="dark">Bản đồ Dark Mode (CDC - Fastly)</option>
-            <option value="osm_hot">Bản đồ Giao thông (OSM HOT)</option>
-            <option value="light">Bản đồ Sáng (Positron Fastly)</option>
-            <option value="esri_sat">Bản đồ Vệ tinh Esri HD</option>
+        <!-- Chỉ dùng Google Maps (đơn giản, rõ nét) -->
+        <div style="margin-bottom:0.55rem;">
+          <select id="select-basemap" class="form-select" style="width:100%; font-size:0.72rem; padding:0.32rem 0.5rem;">
+            <option value="google_street" selected>Google Maps (Đường phố - Tiếng Việt)</option>
+            <option value="google_hybrid">Google Maps (Vệ tinh + Tên đường)</option>
           </select>
         </div>
 
-        <!-- Danh sách các lớp GIS -->
-        <label class="layer-item">
-          <div>
-            <span class="layer-dot" style="background:#06b6d4;"></span>
-            <span>Ranh giới hành chính</span>
-          </div>
-          <input type="checkbox" id="chk-layer-districts" checked>
-        </label>
-
+        <div class="layer-group-caption">HIỂN THỊ THEO BỆNH</div>
         <label class="layer-item">
           <div>
             <span class="layer-dot" style="background:#ef4444;"></span>
-            <span>Ổ dịch nhỏ SXH (ODN SXH)</span>
+            <span>Lớp Sốt xuất huyết (SXH)</span>
           </div>
-          <input type="checkbox" id="chk-layer-odn" checked>
+          <input type="checkbox" id="chk-layer-sxh" checked>
         </label>
 
+        <label class="layer-item">
+          <div>
+            <span class="layer-dot" style="background:#facc15;"></span>
+            <span>Lớp Tay chân miệng (TCM)</span>
+          </div>
+          <input type="checkbox" id="chk-layer-tcm" checked>
+        </label>
+
+        <label class="layer-item" id="layer-item-other">
+          <div>
+            <span class="layer-dot" style="background:#38bdf8;"></span>
+            <span>Lớp Bệnh truyền nhiễm khác</span>
+          </div>
+          <input type="checkbox" id="chk-layer-other" checked>
+        </label>
+
+        <div class="layer-group-caption" style="margin-top:0.45rem;">LỚP BỔ TRỢ BẢN ĐỒ</div>
         <label class="layer-item">
           <div>
             <span class="layer-dot" style="background:#f97316;"></span>
@@ -1520,6 +1520,14 @@
             <span>Bản đồ nhiệt (Heatmap)</span>
           </div>
           <input type="checkbox" id="chk-layer-heat" checked>
+        </label>
+
+        <label class="layer-item">
+          <div>
+            <span class="layer-dot" style="background:#06b6d4;"></span>
+            <span>Ranh giới hành chính</span>
+          </div>
+          <input type="checkbox" id="chk-layer-districts" checked>
         </label>
 
         <label class="layer-item" id="layer-item-cases" style="display:none;">
@@ -1541,19 +1549,23 @@
 
       <!-- CHÚ GIẢI BẢN ĐỒ (BOTTOM LEFT) -->
       <div id="gis-map-legend" class="map-legend" style="display:none;">
-        <div class="legend-title" id="gis-legend-title">Chú giải Ổ dịch nhỏ SXH</div>
+        <div class="legend-title" id="gis-legend-title">Chú giải Lớp SXH &amp; TCM trên Google Maps</div>
         <div id="legend-odn-items">
           <div class="legend-row">
             <span class="legend-color" style="background:#ef4444;"></span>
-            <span>Chưa xử lý (Cần xử lý ngay)</span>
+            <span>ODN SXH Chưa xử lý (Ưu tiên)</span>
           </div>
           <div class="legend-row">
             <span class="legend-color" style="background:#f97316;"></span>
-            <span>Đã xử lý lần 1 (Chờ lần 2)</span>
+            <span>ODN SXH Đã xử lý lần 1</span>
           </div>
           <div class="legend-row">
             <span class="legend-color" style="background:#10b981;"></span>
-            <span>Đã xử lý đủ 2 lần</span>
+            <span>ODN SXH Đã xử lý đủ 2 lần</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-color" style="background:#facc15;"></span>
+            <span>Điểm nóng Tay chân miệng (TCM)</span>
           </div>
           <div class="legend-row" style="margin-top:0.25rem;">
             <span class="legend-circle"></span>
@@ -1612,6 +1624,29 @@
       </div>
 
     </main>
+  </div>
+
+  <!-- ======================================================================
+       MODAL CHI TIẾT ĐIỂM NÓNG DỊCH BỆNH THEO KHU VỰC (DÀNH CHO LÃNH ĐẠO)
+       ====================================================================== -->
+  <div id="modal-executive-hotspot" class="modal-overlay" style="z-index:10600;" onclick="if(event.target===this) closeExecutiveHotspotModal()">
+    <div class="modal-box" style="max-width:680px; width:94vw;">
+      <div class="modal-header">
+        <h3 style="display:flex; align-items:center; gap:8px;">
+          <i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i>
+          <span id="exec-modal-title">Chi tiết Điểm nóng Khu vực</span>
+        </h3>
+        <button class="modal-close" onclick="closeExecutiveHotspotModal()">&times;</button>
+      </div>
+      <div class="modal-body" id="exec-modal-body" style="max-height:70vh; overflow-y:auto;">
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <button type="button" id="btn-exec-focus-map" class="btn-primary" onclick="focusHotspotOnGoogleMap()">
+          <i class="fa-solid fa-map-location-dot"></i> Xem khu vực trên Google Maps
+        </button>
+        <button type="button" class="btn-secondary" onclick="closeExecutiveHotspotModal()">Đóng</button>
+      </div>
+    </div>
   </div>
 
   <!-- ======================================================================
@@ -2176,15 +2211,15 @@
   </div>
 
   <!-- 8. DỮ LIỆU ĐỊA BÀN & DỊCH TỄ HỌC ĐÀ NẴNG -->
-  <script src="danang_districts.js?v=4.1.0"></script>
-  <script src="danang_facilities.js?v=4.1.0"></script>
-  <script src="data_epidemiology.js?v=4.1.0"></script>
-  <script src="data_cdc_2026_macro.js?v=4.1.0"></script>
-  <script src="data_odn_sxh.js?v=4.1.0"></script>
+  <script src="danang_districts.js?v=4.2.0"></script>
+  <script src="danang_facilities.js?v=4.2.0"></script>
+  <script src="data_epidemiology.js?v=4.2.0"></script>
+  <script src="data_cdc_2026_macro.js?v=4.2.0"></script>
+  <script src="data_odn_sxh.js?v=4.2.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=4.1.0"></script>
-  <script src="tv-dashboard.js?v=4.1.0"></script>
+  <script src="app.js?v=4.2.0"></script>
+  <script src="tv-dashboard.js?v=4.2.0"></script>
 
 </body>
 </html>

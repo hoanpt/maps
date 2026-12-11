@@ -4357,12 +4357,182 @@ body.tv-mode-active {
 .tv-chart-box { position: relative; height: 280px; width: 100%; }
 .tv-chart-box-sm { position: relative; height: 250px; width: 100%; }
 .tv-map-canvas { height: 320px; width: 100%; border-radius: 12px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.2); }
-.tv-wallboard-root .tv-map-canvas .leaflet-tile-pane {
-  filter: invert(90%) hue-rotate(180deg) brightness(92%) contrast(92%);
+
+/* ============================================================================
+   LỚP BẢN ĐỒ THEO BỆNH, ĐIỂM NÓNG LÃNH ĐẠO & MỤC VI BIỂU ĐỒ NGANG
+   ============================================================================ */
+.layer-group-caption {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  margin-bottom: 0.25rem;
 }
-[data-theme="light"] .tv-wallboard-root .tv-map-canvas .leaflet-tile-pane,
-.light-theme .tv-wallboard-root .tv-map-canvas .leaflet-tile-pane {
-  filter: none;
+
+.hotspot-exec-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.exec-hotspot-summary {
+  padding: 0.75rem 0.95rem;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.14), rgba(56, 189, 248, 0.1));
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  margin-bottom: 0.85rem;
+}
+
+.exec-hotspot-areas-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 1120px) {
+  .exec-hotspot-areas-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .exec-hotspot-areas-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.exec-hotspot-card {
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.exec-hotspot-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+.exec-hotspot-card.exec-hot-critical { border-left: 4px solid #ef4444; }
+.exec-hotspot-card.exec-hot-high { border-left: 4px solid #f97316; }
+.exec-hotspot-card.exec-hot-watch { border-left: 4px solid #eab308; }
+
+.exec-hc-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.exec-hc-rank {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  font-weight: 800;
+  font-size: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.exec-hc-ward { font-weight: 800; font-size: 0.85rem; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.exec-hc-dist { font-size: 0.7rem; color: #94a3b8; }
+.exec-hc-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  white-space: nowrap;
+}
+.exec-hot-high .exec-hc-badge { background: rgba(249, 115, 22, 0.16); color: #fdba74; }
+.exec-hot-watch .exec-hc-badge { background: rgba(234, 179, 8, 0.16); color: #fde047; }
+
+.exec-hc-nums {
+  display: flex;
+  gap: 0.75rem;
+  font-size: 0.76rem;
+  color: #cbd5e1;
+  flex-wrap: wrap;
+}
+.exec-hc-example {
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+}
+.exec-hc-cta {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #38bdf8;
+  margin-top: auto;
+}
+
+.exec-detail-row {
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.exec-st-red { color: #ef4444; font-weight: 700; }
+.exec-st-amber { color: #f59e0b; font-weight: 700; }
+.exec-st-green { color: #10b981; font-weight: 700; }
+
+.campaign-risk-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+@media (max-width: 1120px) {
+  .campaign-risk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .campaign-risk-grid { grid-template-columns: 1fr; }
+}
+
+[data-theme="light"] .exec-hotspot-summary,
+.light-theme .exec-hotspot-summary {
+  background: linear-gradient(135deg, #fff7ed, #f0f9ff);
+  border-color: #fdba74;
+}
+[data-theme="light"] .exec-hotspot-summary div,
+.light-theme .exec-hotspot-summary div {
+  color: #1e293b !important;
+}
+[data-theme="light"] .exec-hotspot-card,
+.light-theme .exec-hotspot-card {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+[data-theme="light"] .exec-hc-ward,
+.light-theme .exec-hc-ward { color: #0f172a; }
+[data-theme="light"] .exec-hc-nums,
+[data-theme="light"] .exec-hc-example,
+.light-theme .exec-hc-nums,
+.light-theme .exec-hc-example { color: #334155; }
+[data-theme="light"] .exec-hc-rank,
+[data-theme="light"] .exec-hc-badge,
+.light-theme .exec-hc-rank,
+.light-theme .exec-hc-badge { background: #fee2e2; color: #b91c1c; }
+[data-theme="light"] .exec-hot-high .exec-hc-badge,
+.light-theme .exec-hot-high .exec-hc-badge { background: #ffedd5; color: #c2410c; }
+[data-theme="light"] .exec-hot-watch .exec-hc-badge,
+.light-theme .exec-hot-watch .exec-hc-badge { background: #fef9c3; color: #a16207; }
+[data-theme="light"] .exec-detail-row,
+.light-theme .exec-detail-row {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
 }
 .tv-map-legend { display: flex; gap: 10px; font-size: 0.76rem; font-weight: 600; }
 .tv-map-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }

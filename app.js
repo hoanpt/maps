@@ -43,7 +43,10 @@ const state = {
   guestRegionStats: [],
   priorityWeek: 49,
   prioritySort: "cum",
-  campaignLiveMap: null
+  campaignLiveMap: null,
+  execHotspotWeeks: 1,
+  execHotspotDisease: "ALL",
+  selectedExecHotspot: null
 };
 window.state = state;
 
@@ -53,6 +56,7 @@ let baseLayers = {};
 let layerGroups = {
   districts: null,      // Layer 1: Ranh giới hành chính
   odnMarkers: null,     // Layer ODN: Ổ dịch nhỏ SXH (Sheet ODN SXH)
+  tcmMarkers: null,     // Layer TCM: Điểm nóng Tay chân miệng trên bản đồ
   caseMarkers: null,    // Layer 2: Điểm ca bệnh chi tiết (Admin / phân quyền)
   bufferZone: null,     // Layer 3: Vùng đệm 200m ODN / ca SXH
   heatmap: null,        // Layer 4: Bản đồ nhiệt Leaflet.heat
@@ -168,8 +172,12 @@ function updateChartsTheme(theme) {
 
     if (state.guestCharts.disease) {
       const c = state.guestCharts.disease;
-      if (c.data.datasets && c.data.datasets[0]) {
-        c.data.datasets[0].borderColor = doughnutBorder;
+      if (c.options.scales && c.options.scales.x) {
+        c.options.scales.x.ticks.color = tickColor;
+      }
+      if (c.options.scales && c.options.scales.y) {
+        c.options.scales.y.ticks.color = tickColor;
+        c.options.scales.y.grid.color = gridColor;
       }
       if (c.options.plugins && c.options.plugins.legend) {
         c.options.plugins.legend.labels.color = legendColor;
@@ -514,7 +522,7 @@ function initMap() {
   // Thước tỉ lệ (Scale)
   L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
 
-  // CÁC LỚP BẢN ĐỒ NỀN (BASE MAPS HOÀN TOÀN MIỄN PHÍ - KHÔNG CẦN API KEY)
+  // CHỈ DÙNG GOOGLE MAPS ĐỂ ĐƠN GIẢN, TRỰC QUAN VÀ CHI TIẾT TIẾNG VIỆT
   baseLayers = {
     google_street: L.tileLayer("https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", {
       subdomains: ["0", "1", "2", "3"],
@@ -525,29 +533,10 @@ function initMap() {
       subdomains: ["0", "1", "2", "3"],
       attribution: '&copy; Google Maps',
       maxZoom: 20
-    }),
-    dark: L.tileLayer("https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png", {
-      subdomains: ["a", "b", "c", "d"],
-      attribution: '&copy; CartoDB & OpenStreetMap',
-      maxZoom: 20
-    }),
-    osm_hot: L.tileLayer("https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", {
-      subdomains: ["a", "b", "c"],
-      attribution: '&copy; OpenStreetMap & HOT contributors',
-      maxZoom: 19
-    }),
-    light: L.tileLayer("https://cartodb-basemaps-{s}.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png", {
-      subdomains: ["a", "b", "c", "d"],
-      attribution: '&copy; CartoDB & OpenStreetMap',
-      maxZoom: 20
-    }),
-    esri_sat: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-      attribution: '&copy; Esri & Earthstar Geographics',
-      maxZoom: 18
     })
   };
 
-  // Mặc định sử dụng bản đồ Google Maps Đường phố tiếng Việt chi tiết (Free, No API key)
+  // Mặc định sử dụng bản đồ Google Maps Đường phố tiếng Việt chi tiết
   baseLayers.google_street.addTo(map);
   baseLayers.google_street.bringToBack();
 
@@ -555,6 +544,7 @@ function initMap() {
   layerGroups.districts = L.layerGroup().addTo(map);       // Layer 1
   layerGroups.choropleth = L.layerGroup();                 // Layer 5
   layerGroups.bufferZone = L.layerGroup().addTo(map);      // Layer 3 (Vùng đệm 200m)
+  layerGroups.tcmMarkers = L.layerGroup().addTo(map);      // Lớp Tay chân miệng (TCM)
   
   // Layer ODN: MarkerCluster cho Ổ dịch nhỏ SXH (Mặc định hiển thị cho TYT, UBND & Admin)
   layerGroups.odnMarkers = L.markerClusterGroup({
@@ -717,15 +707,76 @@ function renderFacilitiesLayer() {
 // ============================================================================
 // LAYER 2, 3, 4: ĐIỂM CA BỆNH, VÙNG ĐỆM 200M SXH & HEATMAP
 // ============================================================================
+function renderTcmOverlayMarkers(heatPoints) {
+  if (!layerGroups.tcmMarkers) return;
+  const chkTcm = document.getElementById("chk-layer-tcm");
+  const showTcm = !chkTcm || chkTcm.checked;
+  if (!showTcm) {
+    if (map && map.hasLayer(layerGroups.tcmMarkers)) map.removeLayer(layerGroups.tcmMarkers);
+    return;
+  }
+  if (map && !map.hasLayer(layerGroups.tcmMarkers)) map.addLayer(layerGroups.tcmMarkers);
+
+  const macro = window.CDC_2026_MACRO_DATA;
+  const coordsMap = window.WARD_COORDS_MAP || {};
+  if (!macro || !Array.isArray(macro.wards)) return;
+
+  const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+  const wardFilter = state.odnFilterWard || "ALL";
+  const wk = macro.currentReportWeek || 49;
+
+  macro.wards.forEach(w => {
+    if (userScopeWard && userScopeWard !== "ALL" && w.ward !== userScopeWard) return;
+    if ((userScopeWard === "ALL" || !userScopeWard) && wardFilter !== "ALL" && w.ward !== wardFilter) return;
+
+    const wt = w.w_tcm || [];
+    const last1w = wt[wk - 1] || 0;
+    const last4w = wt.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0);
+    if (last4w <= 0) return;
+
+    const baseCoords = coordsMap[w.ward];
+    if (!baseCoords) return;
+    const lat = baseCoords[0] + 0.0022;
+    const lng = baseCoords[1] + 0.0022;
+    if (Array.isArray(heatPoints)) {
+      heatPoints.push([lat, lng, Math.min(0.85, 0.25 + last4w * 0.06)]);
+    }
+
+    const icon = L.divIcon({
+      className: "tcm-marker-badge",
+      html: `<div style="background:#eab308; color:#0f172a; border:2px solid #fff; border-radius:8px; padding:1px 6px; font-weight:800; font-size:10px; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.45);">TCM: ${last4w}</div>`,
+      iconSize: [52, 20],
+      iconAnchor: [26, 10]
+    });
+    const m = L.marker([lat, lng], { icon });
+    m.bindPopup(`
+      <div class="case-popup">
+        <div class="case-popup-header">
+          <span class="case-popup-title">Lớp Tay Chân Miệng (TCM)</span>
+          <span class="badge-disease" style="background:rgba(250,204,21,0.2); color:#ca8a04; border:1px solid #eab308;">Tuần ${wk}</span>
+        </div>
+        <div class="case-popup-body">
+          <div class="case-popup-row"><span class="case-popup-label">Địa bàn:</span><span class="case-popup-val" style="font-weight:700; color:#38bdf8;">${w.ward}</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">Tuần ${wk}:</span><span class="case-popup-val"><b>${last1w} ca</b></span></div>
+          <div class="case-popup-row"><span class="case-popup-label">4 tuần gần nhất:</span><span class="case-popup-val" style="color:#d97706; font-weight:700;">${last4w} ca</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">Tích lũy 2026:</span><span class="case-popup-val">${(w.tcm_cum || 0).toLocaleString("vi-VN")} ca</span></div>
+        </div>
+      </div>
+    `);
+    layerGroups.tcmMarkers.addLayer(m);
+  });
+}
+
 function renderOdnLayersOnMap() {
   const odnList = state.filteredOdnList || [];
   const heatPoints = [];
-  const chkOdn = document.getElementById("chk-layer-odn");
+  const chkSxh = document.getElementById("chk-layer-sxh");
+  const showSxh = !chkSxh || chkSxh.checked;
   const chkBuf = document.getElementById("chk-layer-buffer");
   const chkHeat = document.getElementById("chk-layer-heat");
 
   if (layerGroups.odnMarkers) {
-    if (!chkOdn || chkOdn.checked) {
+    if (showSxh) {
       if (map && !map.hasLayer(layerGroups.odnMarkers)) map.addLayer(layerGroups.odnMarkers);
     } else if (map && map.hasLayer(layerGroups.odnMarkers)) {
       map.removeLayer(layerGroups.odnMarkers);
@@ -735,9 +786,9 @@ function renderOdnLayersOnMap() {
     map.removeLayer(layerGroups.caseMarkers);
   }
 
-  const maxBuffers = Math.min(odnList.length, 600);
+  const maxBuffers = showSxh ? Math.min(odnList.length, 600) : 0;
 
-  odnList.forEach((odn, idx) => {
+  if (showSxh) odnList.forEach((odn, idx) => {
     if (typeof odn.lat !== "number" || typeof odn.lng !== "number" || isNaN(odn.lat) || isNaN(odn.lng)) return;
 
     const status = odn.status || "PENDING";
@@ -842,12 +893,15 @@ function renderOdnLayersOnMap() {
   });
 
   if (layerGroups.bufferZone && map) {
-    if (!chkBuf || chkBuf.checked) {
+    if (showSxh && (!chkBuf || chkBuf.checked)) {
       if (!map.hasLayer(layerGroups.bufferZone)) map.addLayer(layerGroups.bufferZone);
     } else if (map.hasLayer(layerGroups.bufferZone)) {
       map.removeLayer(layerGroups.bufferZone);
     }
   }
+
+  // Lớp Tay chân miệng (TCM) hiển thị song song theo địa bàn khi được bật
+  renderTcmOverlayMarkers(heatPoints);
 
   if (heatPoints.length > 0 && typeof L.heatLayer === "function" && (!chkHeat || chkHeat.checked)) {
     try {
@@ -870,6 +924,7 @@ function renderOdnLayersOnMap() {
 function updateEpidemiologyLayers() {
   // 1. Xóa sạch các lớp hiện tại
   if (layerGroups.odnMarkers) layerGroups.odnMarkers.clearLayers();
+  if (layerGroups.tcmMarkers) layerGroups.tcmMarkers.clearLayers();
   if (layerGroups.caseMarkers) layerGroups.caseMarkers.clearLayers();
   if (layerGroups.bufferZone) layerGroups.bufferZone.clearLayers();
   if (layerGroups.heatmap) layerGroups.heatmap.clearLayers();
@@ -897,7 +952,15 @@ function updateEpidemiologyLayers() {
     }
   }
 
-  const cases = state.filteredCases;
+  const showSxh = document.getElementById("chk-layer-sxh")?.checked !== false;
+  const showTcm = document.getElementById("chk-layer-tcm")?.checked !== false;
+  const showOther = document.getElementById("chk-layer-other")?.checked !== false;
+
+  const cases = state.filteredCases.filter(c => {
+    if (c.grp === "SXH") return showSxh;
+    if (c.grp === "TCM") return showTcm;
+    return showOther;
+  });
   const heatPoints = [];
   const sxhCases = [];
 
@@ -1517,11 +1580,12 @@ const cdcMacroService = {
     if (statusLabel) statusLabel.innerText = "Đang kết nối cơ sở dữ liệu báo cáo CDC Đà Nẵng...";
 
     try {
-      const [tblRes, sxhRes, odnNumRes, tcmRes] = await Promise.allSettled([
+      const [tblRes, sxhRes, odnNumRes, tcmRes, graphRes] = await Promise.allSettled([
         this.fetchGvizSheet("sheet=Table%202026"),
         this.fetchGvizSheet("sheet=Ca%20SXH"),
         this.fetchGvizSheet("sheet=S%E1%BB%91%20ODN%20SXH"),
-        this.fetchGvizSheet("sheet=Ca%20TCM")
+        this.fetchGvizSheet("sheet=Ca%20TCM"),
+        this.fetchGvizSheet("sheet=graph")
       ]);
 
       let updatedAny = false;
@@ -1539,6 +1603,10 @@ const cdcMacroService = {
       }
       if (tcmRes.status === "fulfilled" && tcmRes.value?.table?.rows?.length > 20) {
         this.parseWardMatrixSheet(tcmRes.value.table.rows, "w_tcm");
+        updatedAny = true;
+      }
+      if (graphRes.status === "fulfilled" && graphRes.value?.table?.rows?.length > 10) {
+        this.parseAndUpdateGraphSheet(graphRes.value.table.rows);
         updatedAny = true;
       }
 
@@ -1714,6 +1782,61 @@ const cdcMacroService = {
     };
     if (kpis.totalPopulation > 0) {
       kpis.incidenceRatePer100k = Number(((kpis.totalCases2026 / kpis.totalPopulation) * 100000).toFixed(1));
+    }
+  },
+
+  parseAndUpdateGraphSheet(rows) {
+    const macro = window.CDC_2026_MACRO_DATA;
+    if (!macro || !Array.isArray(rows)) return;
+
+    const parseNum = (val) => {
+      if (typeof val === "number") return Math.round(val);
+      if (!val) return 0;
+      const clean = String(val).replace(/\./g, "").replace(/,/g, ".").trim();
+      return Math.round(parseFloat(clean) || 0);
+    };
+
+    let inSxhBlock = false;
+    let avg2020_2025 = macro.annualSxhFetp?.avg2020_2025 || 4945;
+    const yearsMap = {};
+
+    for (let i = 0; i < rows.length; i++) {
+      const c = rows[i].c || [];
+      const colW = c[22] ? String(c[22].f ?? c[22].v ?? "").trim() : "";
+      if (/^Ca\s*mắc\s*SXH/i.test(colW)) {
+        inSxhBlock = true;
+        continue;
+      }
+      if (inSxhBlock && (/Tỉnh cũ/i.test(colW) || /^Ca\s*mắc\s*TCM/i.test(colW))) {
+        break;
+      }
+      const colV = c[21] ? String(c[21].f ?? c[21].v ?? "").trim() : "";
+      if (inSxhBlock && /Tỉnh\s*cũ/i.test(colV)) break;
+      if (!inSxhBlock || !colW) continue;
+
+      let val = c[75] ? parseNum(c[75].f ?? c[75].v) : 0;
+      if (!val) {
+        for (let colIdx = 23; colIdx <= 74; colIdx++) {
+          if (c[colIdx] && typeof c[colIdx].v === "number") val += Math.round(c[colIdx].v);
+        }
+      }
+      if (/TB\s*giai\s*đoạn\s*2020-2025/i.test(colW) && val > 0) {
+        avg2020_2025 = val;
+      } else {
+        const m = colW.match(/Năm\s*(20\d{2})/i);
+        if (m && val > 0) {
+          yearsMap[parseInt(m[1], 10)] = val;
+        }
+      }
+    }
+
+    const yrKeys = Object.keys(yearsMap).map(Number).sort((a, b) => a - b);
+    if (yrKeys.length >= 5) {
+      macro.annualSxhFetp = {
+        sourceNote: "Dịch tễ học SXH (Theo HD chương trình dịch tễ học thực địa VN) FETP",
+        avg2020_2025,
+        years: yrKeys.map(y => ({ year: y, cases: yearsMap[y] }))
+      };
     }
   },
 
@@ -1934,23 +2057,52 @@ function initGuestCharts() {
     });
   }
 
-  // Chart 2: Cơ cấu bệnh tật (Doughnut Chart)
+  // Chart 2: Biểu đồ SXH theo năm (Sheet graph - Theo HD chương trình dịch tễ học thực địa VN FETP)
   const ctxGuestDisease = document.getElementById("guest-chart-disease");
   if (ctxGuestDisease) {
+    const fetp = window.CDC_2026_MACRO_DATA?.annualSxhFetp || {
+      avg2020_2025: 4945,
+      years: [
+        { year: 2016, cases: 8576 }, { year: 2017, cases: 7135 }, { year: 2018, cases: 9722 },
+        { year: 2019, cases: 20219 }, { year: 2020, cases: 5106 }, { year: 2021, cases: 2697 },
+        { year: 2022, cases: 33955 }, { year: 2023, cases: 7141 }, { year: 2024, cases: 5435 },
+        { year: 2025, cases: 4176 }, { year: 2026, cases: 19365 }
+      ]
+    };
+    const yrLabels = fetp.years.map(y => String(y.year));
+    const yrValues = fetp.years.map(y => y.cases);
+    const avgArr = fetp.years.map(() => fetp.avg2020_2025 || 4945);
+    const barColors = fetp.years.map(y => {
+      if (y.year === 2026) return "rgba(249, 115, 22, 0.92)";
+      if (y.cases >= 20000) return "rgba(239, 68, 68, 0.8)";
+      return "rgba(56, 189, 248, 0.72)";
+    });
+
     state.guestCharts.disease = new Chart(ctxGuestDisease, {
-      type: "doughnut",
+      type: "bar",
       data: {
-        labels: ["Sốt xuất huyết Dengue", "Tay chân miệng (TCM)", "Bệnh khác"],
-        datasets: [{
-          data: [15020, 4719, 0],
-          backgroundColor: [
-            "#f97316", // SXH: Cam
-            "#facc15", // TCM: Vàng chanh
-            "#64748b"  // Khác: Xám
-          ],
-          borderColor: "#0f172a",
-          borderWidth: 2
-        }]
+        labels: yrLabels,
+        datasets: [
+          {
+            type: "bar",
+            label: "Ca mắc SXH theo năm",
+            data: yrValues,
+            backgroundColor: barColors,
+            borderRadius: 5,
+            order: 2
+          },
+          {
+            type: "line",
+            label: `TB giai đoạn 2020–2025 (${(fetp.avg2020_2025 || 4945).toLocaleString("vi-VN")})`,
+            data: avgArr,
+            borderColor: "#facc15",
+            borderWidth: 2,
+            borderDash: [6, 4],
+            pointRadius: 0,
+            fill: false,
+            order: 1
+          }
+        ]
       },
       options: {
         responsive: true,
@@ -1964,15 +2116,23 @@ function initGuestCharts() {
           tooltip: {
             callbacks: {
               label: function(context) {
-                const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                const val = context.parsed;
-                const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
-                return ` ${context.label}: ${val.toLocaleString('vi-VN')} ca (${pct}%)`;
+                const val = context.parsed.y || 0;
+                return ` ${context.dataset.label}: ${val.toLocaleString("vi-VN")} ca`;
               }
             }
           }
         },
-        cutout: "62%"
+        scales: {
+          x: {
+            ticks: { color: "#94a3b8", font: { size: 11, weight: "600" } },
+            grid: { display: false }
+          },
+          y: {
+            beginAtZero: true,
+            ticks: { color: "#94a3b8", font: { size: 10 } },
+            grid: { color: "rgba(51, 65, 85, 0.35)" }
+          }
+        }
       }
     });
   }
@@ -2687,12 +2847,10 @@ function normalizeVnSearch(str) {
 }
 
 function renderCampaignMucVI(precomputedMetrics) {
-  const box1 = document.getElementById("campaign-list-1w");
   const box2 = document.getElementById("campaign-list-2w");
-  const cnt1 = document.getElementById("campaign-count-1w");
   const cnt2 = document.getElementById("campaign-count-2w");
   const wkBadge = document.getElementById("campaign-week-badge");
-  if (!box1 || !box2) return;
+  if (!box2) return;
 
   const wk = state.priorityWeek || 49;
   if (wkBadge) wkBadge.innerText = `Tuần ${wk}`;
@@ -2700,44 +2858,55 @@ function renderCampaignMucVI(precomputedMetrics) {
   const metrics = precomputedMetrics || getPriorityWardsMetrics(wk);
   const query = normalizeVnSearch(document.getElementById("campaign-search-input")?.value || "");
 
-  const allGroup1 = metrics.filter(x => x.isPriority20);
-  const allGroup2 = metrics.filter(x => !x.isPriority20);
-
-  const f1 = query ? allGroup1.filter(x => normalizeVnSearch(x.ward + " " + x.district).includes(query)) : allGroup1;
+  // Chỉ giữ lại Nhóm II (ra quân 02 tuần/lần) và trình bày dạng biểu đồ thanh ngang như Mức Độ Cảnh Báo Nguy Cơ Dịch
+  const allGroup2 = metrics.filter(x => !x.isPriority20).slice().sort((a, b) => b.cum - a.cum || b.odnCum - a.odnCum);
   const f2 = query ? allGroup2.filter(x => normalizeVnSearch(x.ward + " " + x.district).includes(query)) : allGroup2;
 
-  if (cnt1) cnt1.innerText = query ? `${f1.length} / ${allGroup1.length} xã/phường` : `${allGroup1.length} xã/phường`;
   if (cnt2) cnt2.innerText = query ? `${f2.length} / ${allGroup2.length} xã/phường` : `${allGroup2.length} xã/phường`;
 
   const liveMap = state.campaignLiveMap || {};
+  const maxCum = allGroup2.length > 0 ? Math.max(...allGroup2.map(m => m.cum || 0), 1) : 1;
 
-  box1.innerHTML = f1.length > 0 ? f1.map((item, idx) => {
+  box2.innerHTML = f2.length > 0 ? f2.map(item => {
     const live = liveMap[item.ward.toLowerCase()];
     const liveBadge = live ? ` • Đã ra quân: <b>${live.cum || 0}</b> đợt` : "";
+
+    let riskClass = "risk-safe";
+    let badgeClass = "badge-safe";
+    let badgeText = "Ra quân 02 tuần/lần";
+    let barColor = "#10b981";
+    if (item.cum >= 180 || item.inWeek >= 18) {
+      riskClass = "risk-high";
+      badgeClass = "badge-high";
+      badgeText = "Ưu tiên cao (02 tuần/lần)";
+      barColor = "#f97316";
+    } else if (item.cum >= 80 || item.odnCum >= 5) {
+      riskClass = "risk-med";
+      badgeClass = "badge-med";
+      badgeText = "Theo dõi chặt (02 tuần/lần)";
+      barColor = "#eab308";
+    }
+
+    const pctBar = Math.min(100, Math.max(8, Math.round(((item.cum || 0) / maxCum) * 100)));
     return `
-      <div class="campaign-ward-item item-1w">
-        <span class="cw-stt">${idx + 1}</span>
-        <div class="cw-info">
-          <div class="cw-name" title="${item.ward}">${item.ward}</div>
-          <div class="cw-meta">${item.cum.toLocaleString("vi-VN")} ca SXH • ${item.odnCum} ODN${liveBadge}</div>
+      <div class="district-risk-card ${riskClass}">
+        <div class="d-risk-header" style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem;">
+          <div style="display:flex; align-items:center; gap:0.3rem; flex-wrap:wrap;">
+            <span class="d-name" style="font-weight:700; font-size:0.82rem;">${item.ward}</span>
+            <span style="font-size:0.64rem; padding:0.08rem 0.35rem; border-radius:4px; background:rgba(56,189,248,0.14); color:#38bdf8; border:1px solid rgba(56,189,248,0.28);">${item.district}</span>
+          </div>
+          <span class="d-badge ${badgeClass}" style="font-size:0.66rem; padding:0.15rem 0.45rem; white-space:nowrap;">${badgeText}</span>
+        </div>
+        <div class="d-numbers" style="display:flex; justify-content:space-between; font-size:0.74rem; margin-top:0.25rem;">
+          <div><b style="font-size:0.86rem;">${item.cum.toLocaleString("vi-VN")}</b> ca SXH tích lũy</div>
+          <div class="d-sub" style="font-size:0.7rem;">Tuần ${wk}: <b style="color:#f97316;">${item.inWeek}</b> ca • ODN: <b>${item.odnCum}</b>${liveBadge}</div>
+        </div>
+        <div class="d-bar" style="height:6px; border-radius:4px; overflow:hidden; margin-top:0.3rem;">
+          <div style="width:${pctBar}%; height:100%; background:${barColor}; border-radius:4px;"></div>
         </div>
       </div>
     `;
-  }).join("") : '<div style="grid-column:1/-1; font-size:0.75rem; color:var(--text-muted); padding:0.75rem;">Không có địa phương phù hợp từ khóa trong Nhóm I.</div>';
-
-  box2.innerHTML = f2.length > 0 ? f2.map((item, idx) => {
-    const live = liveMap[item.ward.toLowerCase()];
-    const liveBadge = live ? ` • Đã ra quân: <b>${live.cum || 0}</b> đợt` : "";
-    return `
-      <div class="campaign-ward-item item-2w">
-        <span class="cw-stt">${idx + 1}</span>
-        <div class="cw-info">
-          <div class="cw-name" title="${item.ward}">${item.ward}</div>
-          <div class="cw-meta">${item.cum.toLocaleString("vi-VN")} ca SXH • ${item.odnCum} ODN${liveBadge}</div>
-        </div>
-      </div>
-    `;
-  }).join("") : '<div style="grid-column:1/-1; font-size:0.75rem; color:var(--text-muted); padding:0.75rem;">Không có địa phương phù hợp từ khóa trong Nhóm II.</div>';
+  }).join("") : '<div style="grid-column:1/-1; font-size:0.75rem; color:var(--text-muted); padding:0.75rem;">Không có địa phương phù hợp từ khóa.</div>';
 }
 window.renderCampaignMucVI = renderCampaignMucVI;
 
@@ -2854,19 +3023,31 @@ function updateGuestDashboard() {
     // Cập nhật Biểu đồ Đường cong Dịch tễ
     updateGuestTrendChart(state.guestTrendMode || "week");
 
-    // Cập nhật Biểu đồ Cơ cấu bệnh
+    // Cập nhật Biểu đồ SXH theo năm (Sheet graph - FETP)
     if (state.guestCharts && state.guestCharts.disease) {
-      state.guestCharts.disease.data.labels = ["Sốt xuất huyết Dengue", "Tay chân miệng (TCM)", "Bệnh khác"];
-      state.guestCharts.disease.data.datasets[0].data = [
-        kpis.sxh?.total2026 || 17128,
-        kpis.tcm?.total2026 || 4755,
-        0
-      ];
-      state.guestCharts.disease.update();
+      const fetp = macro.annualSxhFetp;
+      if (fetp && Array.isArray(fetp.years) && fetp.years.length > 0) {
+        const ch = state.guestCharts.disease;
+        ch.data.labels = fetp.years.map(y => String(y.year));
+        ch.data.datasets[0].data = fetp.years.map(y => y.cases);
+        ch.data.datasets[0].backgroundColor = fetp.years.map(y => {
+          if (y.year === 2026) return "rgba(249, 115, 22, 0.92)";
+          if (y.cases >= 20000) return "rgba(239, 68, 68, 0.8)";
+          return "rgba(56, 189, 248, 0.72)";
+        });
+        if (ch.data.datasets[1]) {
+          ch.data.datasets[1].label = `TB giai đoạn 2020–2025 (${(fetp.avg2020_2025 || 4945).toLocaleString("vi-VN")})`;
+          ch.data.datasets[1].data = fetp.years.map(() => fetp.avg2020_2025 || 4945);
+        }
+        ch.update();
+        const avgBadge = document.getElementById("guest-fetp-avg-badge");
+        if (avgBadge) avgBadge.innerText = `TB 2020–2025: ${(fetp.avg2020_2025 || 4945).toLocaleString("vi-VN")} ca/năm`;
+      }
     }
 
-    // Cập nhật Điểm Nóng Dịch Tễ
+    // Cập nhật Điểm Nóng Dịch Tễ (Lãnh đạo + Top 5)
     renderGuestHotspots(macro.hotspots);
+    renderExecutiveHotspots();
 
     // Cập nhật Địa bàn trọng điểm theo tuần & Mục VI
     renderPriorityWardsTable();
@@ -2939,6 +3120,268 @@ function renderGuestHotspots(hotspots) {
     `).join("");
   }
 }
+
+// ============================================================================
+// ĐIỂM NÓNG VỀ DỊCH BỆNH THEO KHU VỰC (1 TUẦN / 2 TUẦN / 4 TUẦN) CHO LÃNH ĐẠO
+// ============================================================================
+function getExecutiveHotspotsData(weeksWindow = 1, diseaseFilter = "ALL") {
+  const macro = window.CDC_2026_MACRO_DATA;
+  if (!macro || !Array.isArray(macro.wards)) return null;
+
+  const endWk = macro.currentReportWeek || 49;
+  const startWk = Math.max(1, endWk - weeksWindow + 1);
+  const odnAll = state.odnList || (window.ODN_SXH_DATA?.records) || [];
+  const coordsMap = window.WARD_COORDS_MAP || {};
+
+  const areas = macro.wards.map(w => {
+    const ws = w.w_sxh || [];
+    const wt = w.w_tcm || [];
+    const wo = w.w_odn || [];
+
+    const sxhCount = ws.slice(startWk - 1, endWk).reduce((a, b) => a + (b || 0), 0);
+    const tcmCount = wt.slice(startWk - 1, endWk).reduce((a, b) => a + (b || 0), 0);
+    const odnCount = wo.slice(startWk - 1, endWk).reduce((a, b) => a + (b || 0), 0);
+
+    const focusCases = diseaseFilter === "SXH" ? sxhCount : (diseaseFilter === "TCM" ? tcmCount : (sxhCount + tcmCount));
+
+    // Các ổ dịch nhỏ / cụm đường phố Tổ dân phố ghi nhận trong khung thời gian tương ứng
+    const clusters = odnAll.filter(o => o.ward === w.ward && o.weekNum >= startWk && o.weekNum <= endWk)
+      .sort((a, b) => (b.cases || 2) - (a.cases || 2) || (b.weekNum - a.weekNum));
+
+    const coords = (clusters[0] && clusters[0].lat && clusters[0].lng)
+      ? [clusters[0].lat, clusters[0].lng]
+      : (coordsMap[w.ward] || [16.0544, 108.2022]);
+
+    return {
+      ward: w.ward,
+      district: w.district,
+      sxhCount,
+      tcmCount,
+      odnCount,
+      focusCases,
+      totalCases: sxhCount + tcmCount,
+      cumSxh: w.sxh_cum || 0,
+      rateSxh: w.sxh_rate || 0,
+      clusters,
+      lat: coords[0],
+      lng: coords[1]
+    };
+  }).filter(a => a.focusCases > 0 || a.clusters.length > 0);
+
+  areas.sort((a, b) => b.focusCases - a.focusCases || b.clusters.length - a.clusters.length);
+
+  const totalFocus = areas.reduce((s, a) => s + a.focusCases, 0);
+  const totalSxh = areas.reduce((s, a) => s + a.sxhCount, 0);
+  const totalTcm = areas.reduce((s, a) => s + a.tcmCount, 0);
+  return { startWk, endWk, weeksWindow, diseaseFilter, areas, totalFocus, totalSxh, totalTcm };
+}
+
+window.setExecutiveHotspotWindow = function(weeks) {
+  state.execHotspotWeeks = [1, 2, 4].includes(Number(weeks)) ? Number(weeks) : 1;
+  [1, 2, 4].forEach(w => {
+    const btn = document.getElementById("btn-hotwin-" + w);
+    if (btn) btn.classList.toggle("active", state.execHotspotWeeks === w);
+  });
+  renderExecutiveHotspots();
+};
+
+window.setExecutiveHotspotDisease = function(grp) {
+  state.execHotspotDisease = ["ALL", "SXH", "TCM"].includes(grp) ? grp : "ALL";
+  ["ALL", "SXH", "TCM"].forEach(g => {
+    const btn = document.getElementById("btn-hotdis-" + g);
+    if (btn) btn.classList.toggle("active", state.execHotspotDisease === g);
+  });
+  renderExecutiveHotspots();
+};
+
+function renderExecutiveHotspots() {
+  const sumEl = document.getElementById("executive-hotspot-summary");
+  const gridEl = document.getElementById("executive-hotspot-areas");
+  if (!sumEl || !gridEl) return;
+
+  const res = getExecutiveHotspotsData(state.execHotspotWeeks || 1, state.execHotspotDisease || "ALL");
+  if (!res) return;
+
+  const winLabel = res.weeksWindow === 1
+    ? `tuần vừa qua (Tuần ${res.endWk})`
+    : `${res.weeksWindow} tuần gần nhất (Tuần ${res.startWk} – ${res.endWk})`;
+
+  const top3 = res.areas.slice(0, 3);
+  const top3Sentence = top3.map(a => `<b>${a.ward}</b> (${a.focusCases.toLocaleString("vi-VN")} ca)`).join(", ");
+
+  sumEl.innerHTML = `
+    <div style="display:flex; align-items:flex-start; gap:0.65rem; flex-wrap:wrap; justify-content:space-between;">
+      <div style="flex:1; min-width:250px;">
+        <div style="font-weight:700; font-size:0.84rem; color:#f8fafc; margin-bottom:3px;">
+          <i class="fa-solid fa-bullhorn" style="color:#f97316; margin-right:5px;"></i>
+          Tóm tắt nhanh cho Lãnh đạo • ${winLabel}
+        </div>
+        <div style="font-size:0.78rem; line-height:1.5; color:var(--text-muted);">
+          Toàn địa bàn ghi nhận <b style="color:#fb923c;">${res.totalSxh.toLocaleString("vi-VN")} ca SXHD</b> và
+          <b style="color:#fde047;">${res.totalTcm.toLocaleString("vi-VN")} ca TCM</b>.
+          Các khu vực tập trung ca mắc cao nhất gồm: ${top3Sentence || "Chưa có điểm nóng đáng kể"}.
+          <span style="color:#38bdf8;">(Ấn vào từng khu vực bên dưới để xem chi tiết cụm đường phố / tổ dân phố và định hướng chỉ đạo)</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const topAreas = res.areas.slice(0, 9);
+  if (topAreas.length === 0) {
+    gridEl.innerHTML = `<div style="grid-column:1/-1; padding:0.75rem; color:var(--text-muted); font-size:0.8rem;">Không ghi nhận điểm nóng mới trong khung thời gian đã chọn.</div>`;
+    return;
+  }
+
+  gridEl.innerHTML = topAreas.map((a, idx) => {
+    const levelCls = idx < 3 ? "exec-hot-critical" : (idx < 6 ? "exec-hot-high" : "exec-hot-watch");
+    const levelLabel = idx < 3 ? "Báo động đỏ" : (idx < 6 ? "Nguy cơ cao" : "Cần theo dõi");
+    const sampleCluster = a.clusters[0];
+    const clusterSentence = sampleCluster
+      ? `Khu vực <b>${sampleCluster.tdp}</b> có <b>${String(sampleCluster.cases || 2).padStart(2, "0")} ca SXHD</b>`
+      : `Ghi nhận rải rác tại <b>${a.ward}</b>`;
+
+    const safeWard = a.ward.replace(/'/g, "\\'");
+    return `
+      <div class="exec-hotspot-card ${levelCls}" onclick="openExecutiveHotspotDetail('${safeWard}')" role="button" tabindex="0">
+        <div class="exec-hc-top">
+          <span class="exec-hc-rank">#${idx + 1}</span>
+          <div style="flex:1; min-width:0;">
+            <div class="exec-hc-ward">${a.ward}</div>
+            <div class="exec-hc-dist">Khu vực ${a.district}</div>
+          </div>
+          <span class="exec-hc-badge">${levelLabel}</span>
+        </div>
+        <div class="exec-hc-nums">
+          <span><b style="color:#fb923c;">${a.sxhCount.toLocaleString("vi-VN")}</b> ca SXH</span>
+          <span><b style="color:#facc15;">${a.tcmCount.toLocaleString("vi-VN")}</b> ca TCM</span>
+          <span><b>${a.odnCount}</b> ODN</span>
+        </div>
+        <div class="exec-hc-example">
+          <i class="fa-solid fa-location-dot" style="color:#ef4444;"></i>
+          <span>${clusterSentence} trong ${res.weeksWindow === 1 ? "tuần qua" : (res.weeksWindow + " tuần qua")}.</span>
+        </div>
+        <div class="exec-hc-cta">Xem chi tiết khu vực &amp; chỉ đạo <i class="fa-solid fa-arrow-right"></i></div>
+      </div>
+    `;
+  }).join("");
+}
+
+window.openExecutiveHotspotDetail = function(wardName) {
+  const res = getExecutiveHotspotsData(state.execHotspotWeeks || 1, state.execHotspotDisease || "ALL");
+  if (!res) return;
+  const area = res.areas.find(a => a.ward === wardName);
+  if (!area) return;
+
+  state.selectedExecHotspot = area;
+  const modal = document.getElementById("modal-executive-hotspot");
+  const titleEl = document.getElementById("exec-modal-title");
+  const bodyEl = document.getElementById("exec-modal-body");
+  if (!modal || !bodyEl) return;
+
+  const winTxt = res.weeksWindow === 1
+    ? `tuần vừa qua (Tuần ${res.endWk})`
+    : `${res.weeksWindow} tuần qua (Tuần ${res.startWk} – ${res.endWk})`;
+
+  if (titleEl) titleEl.innerText = `Điểm nóng: ${area.ward} (${area.district})`;
+
+  const pendingCnt = area.clusters.filter(c => c.status === "PENDING").length;
+  const done1Cnt = area.clusters.filter(c => c.status === "DONE_1").length;
+
+  let clusterItemsHtml = "";
+  if (area.clusters.length > 0) {
+    clusterItemsHtml = area.clusters.slice(0, 12).map(c => {
+      const stTxt = c.status === "PENDING" ? '<span class="exec-st-red">Chưa xử lý</span>'
+        : (c.status === "DONE_1" ? '<span class="exec-st-amber">Đã xử lý Lần 1</span>' : '<span class="exec-st-green">Đã xử lý đủ 2 lần</span>');
+      return `
+        <div class="exec-detail-row">
+          <div>
+            <b>Khu vực ${c.tdp || "Tổ dân phố thuộc " + area.ward}</b> có
+            <b style="color:#fb923c;">${String(c.cases || 2).padStart(2, "0")} ca SXHD</b> trong ${winTxt}
+            <div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
+              Phát hiện: ${c.detectDate || "Trong kỳ báo cáo"} (${c.week || "2026"}) • ${stTxt}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  } else {
+    clusterItemsHtml = `<div class="exec-detail-row">Ghi nhận <b>${area.sxhCount} ca SXHD</b> và <b>${area.tcmCount} ca TCM</b> phân bố rải rác trên địa bàn ${area.ward} trong ${winTxt}.</div>`;
+  }
+
+  const directiveText = pendingCnt > 0
+    ? `Ưu tiên chỉ đạo UBND ${area.ward} và Trạm Y tế xử lý ngay <b>${pendingCnt} ổ dịch nhỏ chưa xử lý</b>; huy động lực lượng ra quân diệt lăng quăng/bọ gậy toàn tổ dân phố có ca mắc.`
+    : (area.sxhCount >= 20
+      ? `Chỉ đạo UBND ${area.ward} duy trì tổng vệ sinh môi trường hàng tuần tại các khu dân cư đông người, giám sát chặt ${done1Cnt} ổ đang chờ xử lý lần 2.`
+      : `Tiếp tục truyền thông người dân lật úp dụng cụ chứa nước, theo dõi sát tình hình ca TCM tại các trường mầm non trên địa bàn.`);
+
+  bodyEl.innerHTML = `
+    <div style="display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0.65rem; margin-bottom:1rem;">
+      <div style="padding:0.7rem; border-radius:10px; background:rgba(249,115,22,0.12); border:1px solid rgba(249,115,22,0.35); text-align:center;">
+        <div style="font-size:0.7rem; color:var(--text-muted);">Ca SXH (${winTxt})</div>
+        <div style="font-size:1.35rem; font-weight:800; color:#fb923c;">${area.sxhCount.toLocaleString("vi-VN")}</div>
+      </div>
+      <div style="padding:0.7rem; border-radius:10px; background:rgba(250,204,21,0.12); border:1px solid rgba(250,204,21,0.35); text-align:center;">
+        <div style="font-size:0.7rem; color:var(--text-muted);">Ca TCM (${winTxt})</div>
+        <div style="font-size:1.35rem; font-weight:800; color:#facc15;">${area.tcmCount.toLocaleString("vi-VN")}</div>
+      </div>
+      <div style="padding:0.7rem; border-radius:10px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); text-align:center;">
+        <div style="font-size:0.7rem; color:var(--text-muted);">Ổ dịch nhỏ SXH</div>
+        <div style="font-size:1.35rem; font-weight:800; color:#ef4444;">${area.clusters.length || area.odnCount}</div>
+      </div>
+    </div>
+
+    <div style="font-size:0.8rem; font-weight:700; margin-bottom:0.5rem; color:#38bdf8;">
+      <i class="fa-solid fa-map-pin"></i> Các điểm / khu vực ghi nhận ca mắc nổi bật trong ${winTxt}:
+    </div>
+    <div style="display:flex; flex-direction:column; gap:0.45rem; margin-bottom:1rem;">
+      ${clusterItemsHtml}
+    </div>
+
+    <div style="padding:0.75rem 0.9rem; border-radius:10px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); font-size:0.78rem; line-height:1.5;">
+      <div style="font-weight:700; color:#10b981; margin-bottom:2px;">
+        <i class="fa-solid fa-clipboard-check"></i> Đề xuất nội dung Lãnh đạo chỉ đạo:
+      </div>
+      ${directiveText}
+    </div>
+  `;
+
+  modal.classList.add("active");
+};
+
+window.closeExecutiveHotspotModal = function() {
+  const modal = document.getElementById("modal-executive-hotspot");
+  if (modal) modal.classList.remove("active");
+};
+
+window.focusHotspotOnGoogleMap = function() {
+  const area = state.selectedExecHotspot;
+  closeExecutiveHotspotModal();
+  if (!area) return;
+
+  const isAuth = window.authService && window.authService.isAuthenticated();
+  if (!isAuth) {
+    if (typeof showNotification === "function") {
+      showNotification(`Khu vực ${area.ward}: Vui lòng đăng nhập tài khoản TYT/UBND/CDC để mở bản đồ chi tiết Google Maps.`, "info");
+    }
+    if (typeof openLoginModal === "function") openLoginModal();
+    return;
+  }
+
+  if (typeof switchMainView === "function") switchMainView("map");
+  if (typeof setSidebarMapMode === "function") setSidebarMapMode("odn");
+  const wardSel = document.getElementById("odn-filter-ward");
+  if (wardSel && (!window.authService?.getUserScopeWard() || window.authService.getUserScopeWard() === "ALL")) {
+    wardSel.value = area.ward;
+    state.odnFilterWard = area.ward;
+    applyOdnFilters();
+  }
+  setTimeout(() => {
+    if (map) {
+      map.invalidateSize();
+      map.setView([area.lat, area.lng], 14, { animate: true });
+    }
+  }, 220);
+};
 
 // ============================================================================
 // DANH MỤC 15 KHU VỰC ĐỊA BÀN TOÀN THÀNH PHỐ & VÙNG MỞ RỘNG (94 TRẠM Y TẾ)
@@ -3727,10 +4170,16 @@ function initUIEvents() {
     document.getElementById("modal-sim").classList.remove("active");
   });
 
-  // Layer Switcher Checkboxes
+  // Layer Switcher Checkboxes (Hiển thị theo lớp dịch bệnh SXH, TCM & Lớp bổ trợ)
+  ["chk-layer-sxh", "chk-layer-tcm", "chk-layer-other"].forEach(chkId => {
+    const el = document.getElementById(chkId);
+    if (el) {
+      el.addEventListener("change", () => updateEpidemiologyLayers());
+    }
+  });
+
   const layerToggles = {
     "chk-layer-districts": layerGroups.districts,
-    "chk-layer-odn": layerGroups.odnMarkers,
     "chk-layer-cases": layerGroups.caseMarkers,
     "chk-layer-buffer": layerGroups.bufferZone,
     "chk-layer-heat": layerGroups.heatmap,

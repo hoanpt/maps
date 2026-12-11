@@ -61,9 +61,9 @@
     },
     {
       id: "disease_structure",
-      name: "Cơ cấu bệnh & Phân bố Khu vực",
-      desc: "Tỷ trọng SXH vs TCM và biểu đồ tổng ca theo các khu vực TTYT Đà Nẵng.",
-      icon: "fa-chart-pie",
+      name: "Dịch tễ học SXH theo năm (FETP) & Khu vực",
+      desc: "Biểu đồ SXH theo năm 2016–2026 (Theo HD FETP) và phân bố khu vực TTYT Đà Nẵng.",
+      icon: "fa-chart-column",
       span: 6,
       slideGroup: 4
     },
@@ -77,8 +77,8 @@
     },
     {
       id: "campaign_muc_vi",
-      name: "Chiến dịch Ra quân Diệt lăng quăng (Mục VI)",
-      desc: "Phân nhóm địa phương ra quân 01 tuần/lần (trọng điểm) và 02 tuần/lần (còn lại).",
+      name: "Chiến dịch Ra quân 02 Tuần/Lần (Mục VI)",
+      desc: "Biểu đồ thanh ngang mức độ nguy cơ các địa phương duy trì ra quân 02 tuần/lần.",
       icon: "fa-people-group",
       span: 5,
       slideGroup: 4
@@ -549,6 +549,18 @@
 
       body.innerHTML = `
         <div class="tv-kpi-grid">
+          <div class="tv-kpi-box tv-kpi-sxh ${spike.sxhSpike ? "tv-spike-flash" : ""}">
+            <div class="tv-kpi-lbl"><i class="fa-solid fa-mosquito"></i> SỐT XUẤT HUYẾT 2026</div>
+            <div class="tv-kpi-val">${fmtNum(snap.sxhTotal)}</div>
+            <div class="tv-kpi-sub">Tuần ${snap.reportWeek}: <strong>${fmtNum(snap.sxhThisWeek)}</strong> ca (${escapeHtml(kpis.sxh?.weekChange || "0%")}) • CK25: ${escapeHtml(kpis.sxh?.ratio2025 || "-")}</div>
+          </div>
+
+          <div class="tv-kpi-box tv-kpi-tcm ${spike.tcmSpike ? "tv-spike-flash" : ""}">
+            <div class="tv-kpi-lbl"><i class="fa-solid fa-hands-bubbles"></i> TAY CHÂN MIỆNG 2026</div>
+            <div class="tv-kpi-val">${fmtNum(snap.tcmTotal)}</div>
+            <div class="tv-kpi-sub">Tuần ${snap.reportWeek}: <strong>${fmtNum(snap.tcmThisWeek)}</strong> ca (${escapeHtml(kpis.tcm?.weekChange || "0%")}) • CK25: ${escapeHtml(kpis.tcm?.ratio2025 || "-")}</div>
+          </div>
+
           <div class="tv-kpi-box tv-kpi-total ${spike.totalSpike ? "tv-spike-flash" : ""}">
             <div class="tv-kpi-lbl"><i class="fa-solid fa-hospital-user"></i> TỔNG CA DỊCH 2026 ${dTotalTxt}</div>
             <div class="tv-kpi-val">${fmtNum(snap.totalCases2026)}</div>
@@ -561,22 +573,10 @@
             <div class="tv-kpi-sub">SXH: <strong>${fmtNum(ongoingSxh)}</strong> • TCM: <strong>${fmtNum(ongoingTcm)}</strong> • ODN: <strong>${fmtNum(ongoingOdn)}</strong></div>
           </div>
 
-          <div class="tv-kpi-box tv-kpi-sxh ${spike.sxhSpike ? "tv-spike-flash" : ""}">
-            <div class="tv-kpi-lbl"><i class="fa-solid fa-mosquito"></i> SỐT XUẤT HUYẾT 2026</div>
-            <div class="tv-kpi-val">${fmtNum(snap.sxhTotal)}</div>
-            <div class="tv-kpi-sub">Tuần ${snap.reportWeek}: <strong>${fmtNum(snap.sxhThisWeek)}</strong> ca (${escapeHtml(kpis.sxh?.weekChange || "0%")}) • CK25: ${escapeHtml(kpis.sxh?.ratio2025 || "-")}</div>
-          </div>
-
           <div class="tv-kpi-box tv-kpi-odn ${spike.odnSpike ? "tv-spike-flash" : ""}">
             <div class="tv-kpi-lbl"><i class="fa-solid fa-biohazard"></i> Ổ DỊCH NHỎ SXH (ODN)</div>
             <div class="tv-kpi-val">${fmtNum(snap.odnListCount || snap.sxhOdnTotal)}</div>
             <div class="tv-kpi-sub">Báo cáo: <strong>${fmtNum(snap.sxhOdnTotal)}</strong> ổ • T${snap.reportWeek}: <strong>${fmtNum(snap.sxhOdnThisWeek)}</strong> ổ (${escapeHtml(kpis.sxh?.odnWeekChange || "0%")})</div>
-          </div>
-
-          <div class="tv-kpi-box tv-kpi-tcm ${spike.tcmSpike ? "tv-spike-flash" : ""}">
-            <div class="tv-kpi-lbl"><i class="fa-solid fa-hands-bubbles"></i> TAY CHÂN MIỆNG 2026</div>
-            <div class="tv-kpi-val">${fmtNum(snap.tcmTotal)}</div>
-            <div class="tv-kpi-sub">Tuần ${snap.reportWeek}: <strong>${fmtNum(snap.tcmThisWeek)}</strong> ca (${escapeHtml(kpis.tcm?.weekChange || "0%")}) • CK25: ${escapeHtml(kpis.tcm?.ratio2025 || "-")}</div>
           </div>
 
           <div class="tv-kpi-box tv-kpi-status ${snap.odnPending > 0 ? "tv-spike-flash-soft" : ""}">
@@ -655,7 +655,7 @@
     }
 
     if (id === "disease_structure") {
-      if (badge) badge.innerHTML = `<span class="tv-tag tv-tag-blue">SXH vs TCM & Khu vực</span>`;
+      if (badge) badge.innerHTML = `<span class="tv-tag tv-tag-blue">FETP 2016–2026 &amp; Khu vực</span>`;
       body.innerHTML = `
         <div class="tv-split-two">
           <div class="tv-chart-box-sm"><canvas id="tv-chart-pie"></canvas></div>
@@ -792,25 +792,27 @@
 
     if (id === "campaign_muc_vi") {
       const wk = snap.reportWeek || 49;
-      if (badge) badge.innerHTML = `<span class="tv-tag tv-tag-green">Phân bổ Chiến dịch Mục VI</span>`;
+      if (badge) badge.innerHTML = `<span class="tv-tag tv-tag-green">Ra quân 02 Tuần/Lần (Mục VI)</span>`;
       const metrics = typeof window.getPriorityWardsMetrics === "function" ? window.getPriorityWardsMetrics(wk) : [];
-      const group1 = metrics.filter(m => m.isPriority20);
-      const group2 = metrics.filter(m => !m.isPriority20);
+      const group2 = metrics.filter(m => !m.isPriority20).slice().sort((a, b) => b.cum - a.cum);
+      const maxCum = group2.length > 0 ? Math.max(...group2.map(m => m.cum || 0), 1) : 1;
 
       body.innerHTML = `
-        <div class="tv-split-two">
-          <div class="tv-campaign-col tv-camp-urgent">
-            <div class="tv-camp-title"><i class="fa-solid fa-triangle-exclamation"></i> RA QUÂN 01 TUẦN / LẦN (${group1.length} xã/phường)</div>
-            <div class="tv-chip-wrap">
-              ${group1.map(m => `<span class="tv-ward-chip tv-chip-red">${escapeHtml(m.ward)} <b>(${fmtNum(m.cum)})</b></span>`).join("")}
-            </div>
-          </div>
-          <div class="tv-campaign-col tv-camp-normal">
-            <div class="tv-camp-title"><i class="fa-solid fa-calendar-check"></i> RA QUÂN 02 TUẦN / LẦN (${group2.length} xã/phường)</div>
-            <div class="tv-chip-wrap tv-chip-scroll">
-              ${group2.slice(0, 32).map(m => `<span class="tv-ward-chip tv-chip-blue">${escapeHtml(m.ward)}</span>`).join("")}
-              ${group2.length > 32 ? `<span class="tv-ward-chip tv-chip-muted">+${group2.length - 32} địa phương khác</span>` : ""}
-            </div>
+        <div class="tv-campaign-col tv-camp-normal">
+          <div class="tv-camp-title"><i class="fa-solid fa-calendar-check"></i> CÁC ĐỊA PHƯƠNG DUY TRÌ RA QUÂN 02 TUẦN / LẦN (${group2.length} xã/phường)</div>
+          <div style="display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px;">
+            ${group2.slice(0, 12).map(m => {
+              const pct = Math.min(100, Math.max(10, Math.round(((m.cum || 0) / maxCum) * 100)));
+              const barColor = m.cum >= 180 ? "#f97316" : (m.cum >= 80 ? "#eab308" : "#22c55e");
+              return `
+                <div style="padding:6px 8px; border-radius:8px; background:rgba(15,23,42,0.45); border:1px solid rgba(148,163,184,0.16);">
+                  <div style="display:flex; justify-content:space-between; font-size:0.78rem; margin-bottom:4px;">
+                    <strong>${escapeHtml(m.ward)}</strong>
+                    <span style="color:${barColor}; font-weight:700;">${fmtNum(m.cum)} ca</span>
+                  </div>
+                  <div class="tv-bar"><div class="tv-bar-fill" style="width:${pct}%; background:${barColor};"></div></div>
+                </div>`;
+            }).join("")}
           </div>
         </div>`;
     }
@@ -866,22 +868,48 @@
     const textColor = isLight ? "#1e293b" : "#e2e8f0";
 
     if (pieCanvas) {
+      const fetp = macro.annualSxhFetp || {
+        avg2020_2025: 4945,
+        years: [
+          { year: 2016, cases: 8576 }, { year: 2017, cases: 7135 }, { year: 2018, cases: 9722 },
+          { year: 2019, cases: 20219 }, { year: 2020, cases: 5106 }, { year: 2021, cases: 2697 },
+          { year: 2022, cases: 33955 }, { year: 2023, cases: 7141 }, { year: 2024, cases: 5435 },
+          { year: 2025, cases: 4176 }, { year: 2026, cases: 19365 }
+        ]
+      };
       tvState.tvCharts.pie = new Chart(pieCanvas.getContext("2d"), {
-        type: "doughnut",
+        type: "bar",
         data: {
-          labels: ["Sốt Xuất Huyết", "Tay Chân Miệng"],
-          datasets: [{
-            data: [macro.kpis?.sxh?.total2026 || 17128, macro.kpis?.tcm?.total2026 || 4755],
-            backgroundColor: ["#ef4444", "#f59e0b"],
-            borderWidth: 0
-          }]
+          labels: fetp.years.map(y => String(y.year)),
+          datasets: [
+            {
+              type: "bar",
+              label: "SXH theo năm (FETP)",
+              data: fetp.years.map(y => y.cases),
+              backgroundColor: fetp.years.map(y => y.year === 2026 ? "#f97316" : "#38bdf8"),
+              borderRadius: 4
+            },
+            {
+              type: "line",
+              label: `TB 2020–2025 (${fmtNum(fetp.avg2020_2025 || 4945)})`,
+              data: fetp.years.map(() => fetp.avg2020_2025 || 4945),
+              borderColor: "#facc15",
+              borderDash: [5, 4],
+              borderWidth: 2,
+              pointRadius: 0
+            }
+          ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
           plugins: {
-            legend: { position: "bottom", labels: { color: textColor, font: { size: 13, weight: "600" } } }
+            legend: { position: "bottom", labels: { color: textColor, font: { size: 11, weight: "600" } } }
+          },
+          scales: {
+            x: { ticks: { color: textColor, font: { size: 10 } }, grid: { display: false } },
+            y: { ticks: { color: textColor, font: { size: 10 } }, beginAtZero: true }
           }
         }
       });

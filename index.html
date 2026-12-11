@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=4.4.0">
+  <link rel="stylesheet" href="styles.css?v=4.5.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
@@ -553,7 +553,7 @@
     }
     @media (max-width: 480px) {
       .header-actions .btn-simulate span,
-      .header-actions button[onclick*="printReport"] span,
+      .header-actions .btn-gis-jump span,
       #theme-toggle-text {
         display: none !important;
       }
@@ -627,10 +627,16 @@
         <span>Giả Lập Ca Bệnh</span>
       </button>
 
-      <!-- Nút Nạp Excel (Chỉ hiển thị khi Admin đăng nhập) -->
-      <button id="btn-open-upload" class="btn-header" style="display:none;" title="Nạp dữ liệu từ file Excel mới">
-        <i class="fa-solid fa-file-excel" style="color:#10b981;"></i>
-        <span>Nạp Excel</span>
+      <!-- Nút Cấu hình nguồn Google Sheets chi tiết (Chỉ hiển thị khi Admin đăng nhập) -->
+      <button id="btn-open-upload" class="btn-header" style="display:none;" title="Cấu hình đồng bộ nguồn Google Sheets">
+        <i class="fa-solid fa-table" style="color:#10b981;"></i>
+        <span>Nguồn GSheet</span>
+      </button>
+
+      <!-- Nút Cuộn nhanh xuống Bản đồ GIS ở cuối trang chủ -->
+      <button id="btn-jump-gis" onclick="scrollToHomeGis()" class="btn-header btn-gis-jump" title="Xem Bản đồ GIS phân vùng ra quân &amp; thông số từng xã/phường ở cuối trang">
+        <i class="fa-solid fa-map-location-dot" style="color:#38bdf8;"></i>
+        <span>Bản Đồ GIS</span>
       </button>
 
       <!-- Nút Mở Chế Độ Màn Hình TV (Wallboard Realtime) -->
@@ -639,27 +645,21 @@
         <span>Màn Hình TV</span>
       </button>
 
-      <!-- Nút In / Xuất báo cáo -->
-      <button onclick="printReport()" class="btn-header" title="In ấn báo cáo dịch tễ">
-        <i class="fa-solid fa-print"></i>
-        <span>Báo Cáo</span>
-      </button>
-
       <!-- Nút Chuyển Chế độ Sáng / Tối -->
       <button id="btn-toggle-theme" class="btn-header btn-theme" onclick="toggleTheme()" title="Chuyển chế độ Sáng / Tối">
         <i id="theme-toggle-icon" class="fa-solid fa-sun" style="color:#fbbf24;"></i>
         <span id="theme-toggle-text">Giao Diện Tối</span>
       </button>
 
-      <!-- Thanh Chuyển đổi Góc nhìn (Trang Chủ vs Bản Đồ GIS) khi đã đăng nhập -->
-      <div id="view-mode-toggle" class="view-mode-toggle" style="display:none;" title="Chuyển đổi giữa Báo cáo trang chủ và Bản đồ GIS">
-        <button id="btn-view-map" class="btn-view-tab active" onclick="switchMainView('map')">
-          <i class="fa-solid fa-map-location-dot"></i>
-          <span>Bản Đồ GIS</span>
-        </button>
-        <button id="btn-view-dashboard" class="btn-view-tab" onclick="switchMainView('dashboard')">
+      <!-- Thanh Chuyển đổi Góc nhìn (Trang Chủ & GIS vs Quản Trị GIS) khi đã đăng nhập -->
+      <div id="view-mode-toggle" class="view-mode-toggle" style="display:none;" title="Chuyển đổi giữa Trang chủ &amp; Bản đồ GIS công khai hoặc Quản trị chuyên sâu">
+        <button id="btn-view-dashboard" class="btn-view-tab active" onclick="switchMainView('dashboard')">
           <i class="fa-solid fa-chart-pie"></i>
-          <span>Trang Chủ</span>
+          <span>Trang Chủ &amp; GIS</span>
+        </button>
+        <button id="btn-view-map" class="btn-view-tab" onclick="switchMainView('map')">
+          <i class="fa-solid fa-user-shield"></i>
+          <span>Quản Trị GIS</span>
         </button>
       </div>
 
@@ -1444,18 +1444,79 @@
             </div>
           </div>
 
-          <!-- FOOTER CALL TO ACTION -->
-          <div class="cta-glass-banner">
-            <div class="cta-left">
-              <h3><i class="fa-solid fa-user-doctor" style="color:var(--accent-cyan); margin-right:8px;"></i> Bạn là Cán bộ Y tế hoặc Quản lý Dịch tễ?</h3>
-              <p>Đăng nhập để mở khóa Bản đồ GIS vệ tinh trực tuyến, giám sát bán kính vùng đệm 200m và tổ chức dập dịch thực địa.</p>
+          <!-- PHÂN KHU BẢN ĐỒ GIS TRỰC TUYẾN CÔNG KHAI (DƯỚI CÙNG TRANG CHỦ - KHÔNG CẦN ĐĂNG NHẬP) -->
+          <section id="home-gis-section" class="chart-glass-panel home-gis-section">
+            <div class="panel-header-flex home-gis-header">
+              <div>
+                <div class="panel-tag">
+                  <i class="fa-solid fa-map-location-dot" style="color:#38bdf8;"></i> BẢN ĐỒ GIÁM SÁT DỊCH TỄ GIS • GOOGLE MAPS (MỞ CÔNG KHAI)
+                </div>
+                <h3 class="panel-title">Bản Đồ Phân Vùng Ra Quân 20 Xã/Phường Nguy Cơ Cao &amp; Thông Số Từng Địa Bàn</h3>
+                <div class="panel-subtitle" id="home-gis-subtitle">
+                  Hiển thị 20 xã/phường diệt lăng quăng <b>01 tuần/lần</b>, các xã/phường còn lại <b>02 tuần/lần</b>, chọn lớp chỉ số từ Portal &amp; ODN SXH (mở công khai, không cần đăng nhập).
+                </div>
+              </div>
+              <div class="home-gis-header-actions">
+                <button type="button" class="btn-week-latest active" onclick="resetHomeGisWard()">
+                  <i class="fa-solid fa-city"></i> Toàn TP Đà Nẵng
+                </button>
+              </div>
             </div>
-            <div class="cta-right">
-              <button class="btn-cta-unlock" onclick="openLoginModal()">
-                <i class="fa-solid fa-key"></i> Đăng Nhập Hệ Thống Bản Đồ GIS
-              </button>
+
+            <!-- BỘ CHỌN CHỈ SỐ TỪ BẢNG BIỂU PORTAL HIỂN THỊ LÊN BẢN ĐỒ GIS -->
+            <div class="home-gis-toolbar">
+              <div class="home-gis-overlay-pills" id="home-gis-overlay-pills" role="group" aria-label="Chọn chỉ số Portal hiển thị trên Bản đồ GIS">
+                <button type="button" class="gis-metric-pill active" data-overlay="campaign" onclick="setHomeGisOverlay('campaign')">
+                  <i class="fa-solid fa-shield-virus"></i> Chế độ Ra quân (01w vs 02w)
+                </button>
+                <button type="button" class="gis-metric-pill" data-overlay="sxh_4w" onclick="setHomeGisOverlay('sxh_4w')">
+                  <i class="fa-solid fa-fire"></i> SXH 4 Tuần gần nhất
+                </button>
+                <button type="button" class="gis-metric-pill" data-overlay="sxh_week" onclick="setHomeGisOverlay('sxh_week')">
+                  <i class="fa-solid fa-calendar-week"></i> SXH Tuần mới nhất
+                </button>
+                <button type="button" class="gis-metric-pill" data-overlay="sxh_cum" onclick="setHomeGisOverlay('sxh_cum')">
+                  <i class="fa-solid fa-mosquito"></i> SXH Lũy kế 2026
+                </button>
+                <button type="button" class="gis-metric-pill" data-overlay="sxh_rate" onclick="setHomeGisOverlay('sxh_rate')">
+                  <i class="fa-solid fa-gauge-high"></i> Tỷ suất / 100k dân
+                </button>
+                <button type="button" class="gis-metric-pill" data-overlay="tcm_cum" onclick="setHomeGisOverlay('tcm_cum')">
+                  <i class="fa-solid fa-hands-bubbles"></i> Tay Chân Miệng (TCM)
+                </button>
+                <button type="button" class="gis-metric-pill" data-overlay="odn_sxh" onclick="setHomeGisOverlay('odn_sxh')">
+                  <i class="fa-solid fa-biohazard"></i> ODN SXH (4 Tuần / Lũy kế)
+                </button>
+              </div>
+
+              <div class="home-gis-ward-picker">
+                <select id="home-gis-ward-select" class="form-select" onchange="focusWardOnHomeGis(this.value)" title="Chọn nhanh Xã/Phường để xem thông số &amp; phóng to trên bản đồ">
+                  <option value="ALL">Tất cả 93 Xã/Phường (Toàn TP Đà Nẵng)</option>
+                </select>
+              </div>
             </div>
-          </div>
+
+            <!-- THÂN GIS 2 CỘT: THÔNG SỐ TỪNG XÃ/PHƯỜNG + BẢN ĐỒ GOOGLE MAPS -->
+            <div class="home-gis-body">
+              <aside class="home-gis-inspector">
+                <div id="home-gis-ward-detail" class="home-gis-ward-detail"></div>
+                <div class="home-gis-ward-list-wrap">
+                  <div class="home-gis-ward-list-head">
+                    <span><i class="fa-solid fa-list-check"></i> Chọn địa bàn (bấm để xem trên Map)</span>
+                    <div class="home-gis-group-tabs">
+                      <button type="button" class="hgl-tab active" data-group="ALL" onclick="setHomeGisListFilter('ALL')">Tất cả</button>
+                      <button type="button" class="hgl-tab" data-group="1W" onclick="setHomeGisListFilter('1W')">01w (20)</button>
+                      <button type="button" class="hgl-tab" data-group="2W" onclick="setHomeGisListFilter('2W')">02w</button>
+                    </div>
+                  </div>
+                  <input type="text" id="home-gis-ward-search" class="form-input" placeholder="Tìm nhanh tên xã/phường..." oninput="renderHomeGisWardList()" />
+                  <div id="home-gis-ward-list" class="home-gis-ward-list"></div>
+                </div>
+              </aside>
+
+              <div id="home-map-slot" class="home-map-slot"></div>
+            </div>
+          </section>
 
         </div>
       </div>
@@ -1481,11 +1542,19 @@
           </select>
         </div>
 
-        <div class="layer-group-caption">HIỂN THỊ THEO BỆNH</div>
+        <div class="layer-group-caption">HIỂN THỊ THEO BỆNH &amp; PORTAL</div>
+        <label class="layer-item">
+          <div>
+            <span class="layer-dot" style="background:#38bdf8;"></span>
+            <span>Phân vùng Ra quân &amp; Chỉ số Portal</span>
+          </div>
+          <input type="checkbox" id="chk-layer-portal" checked>
+        </label>
+
         <label class="layer-item">
           <div>
             <span class="layer-dot" style="background:#ef4444;"></span>
-            <span>Lớp Sốt xuất huyết (SXH)</span>
+            <span>Lớp Sốt xuất huyết (ODN SXH)</span>
           </div>
           <input type="checkbox" id="chk-layer-sxh" checked>
         </label>
@@ -1552,6 +1621,14 @@
       <div id="gis-map-legend" class="map-legend" style="display:none;">
         <div class="legend-title" id="gis-legend-title">Chú giải Lớp SXH &amp; TCM trên Google Maps</div>
         <div id="legend-odn-items">
+          <div class="legend-row">
+            <span class="legend-color" style="background:#dc2626; border-radius:999px;"></span>
+            <span>20 Xã/Phường Ra quân 01 tuần/lần</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-color" style="background:#0ea5e9; border-radius:999px;"></span>
+            <span>Các Xã/Phường còn lại (02 tuần/lần)</span>
+          </div>
           <div class="legend-row">
             <span class="legend-color" style="background:#ef4444;"></span>
             <span>ODN SXH Chưa xử lý (Ưu tiên)</span>
@@ -1699,12 +1776,12 @@
   </div>
 
   <!-- ======================================================================
-       MODAL: NẠP FILE EXCEL & ĐỒNG BỘ GOOGLE SHEETS
+       MODAL: ĐỒNG BỘ GOOGLE SHEETS TRỰC TUYẾN
        ====================================================================== -->
   <div id="modal-upload" class="modal-overlay">
     <div class="modal-box" style="max-width:580px;">
       <div class="modal-header">
-        <h3><i class="fa-solid fa-cloud-arrow-up" style="color:#10b981;"></i> Nạp Dữ Liệu & Đồng Bộ Dịch Tễ</h3>
+        <h3><i class="fa-solid fa-table" style="color:#10b981;"></i> Đồng Bộ Dữ Liệu Google Sheets Trực Tuyến</h3>
         <button id="btn-close-upload" class="modal-close">&times;</button>
       </div>
       <div class="modal-body">
@@ -1716,41 +1793,19 @@
             <span id="data-source-status">Đang tải trạng thái dữ liệu...</span>
           </div>
           <button id="btn-reset-default-data" type="button" class="btn-secondary" style="font-size:0.68rem; padding:0.25rem 0.55rem; border-color:#f59e0b; color:#fbbf24;" onclick="resetToDefaultData()" title="Khôi phục lại dữ liệu gốc ban đầu">
-            <i class="fa-solid fa-rotate-left"></i> Khôi phục dữ liệu gốc
+            <i class="fa-solid fa-rotate-left"></i> Khôi phục mặc định
           </button>
         </div>
 
-        <!-- TABS LỰA CHỌN PHƯƠNG THỨC NẠP -->
-        <div class="modal-tabs">
-          <button type="button" id="tab-btn-excel" class="modal-tab-btn active" onclick="switchUploadTab('excel')">
-            <i class="fa-solid fa-file-excel" style="color:#10b981;"></i> File Excel (.xlsx)
-          </button>
-          <button type="button" id="tab-btn-gsheet" class="modal-tab-btn" onclick="switchUploadTab('gsheet')">
-            <i class="fa-solid fa-table" style="color:#0284c7;"></i> Google Sheets Trực Tuyến
-          </button>
-        </div>
-
-        <!-- TAB 1: FILE EXCEL OFFLINE -->
-        <div id="upload-tab-excel" class="upload-tab-pane">
-          <div id="excel-dropzone" class="dropzone" onclick="document.getElementById('excel-file-input').click()">
-            <i class="fa-solid fa-cloud-arrow-up"></i>
-            <p>Kéo và thả file <b>Danh_sach_ca_benh.xlsx</b> vào đây<br>hoặc nhấp chuột để chọn file</p>
-            <input type="file" id="excel-file-input" accept=".xlsx, .xls" style="display:none;">
-          </div>
-          <div style="font-size:0.72rem; color:var(--text-dim); margin-top:0.5rem; line-height:1.4;">
-            <i class="fa-solid fa-database" style="color:var(--accent-cyan);"></i> Dữ liệu lưu trữ bền vững vào <b>IndexedDB</b> (không giới hạn 5MB), tự động cập nhật cả Trang chủ và Bản đồ GIS.
-          </div>
-        </div>
-
-        <!-- TAB 2: GOOGLE SHEETS LIVE SYNC -->
-        <div id="upload-tab-gsheet" class="upload-tab-pane" style="display:none;">
+        <!-- ĐỒNG BỘ TRỰC TIẾP TỪ GOOGLE SHEETS -->
+        <div id="upload-tab-gsheet" class="upload-tab-pane" style="display:block;">
           <div style="background:rgba(2,132,199,0.08); border:1px solid rgba(2,132,199,0.25); border-radius:8px; padding:0.75rem; margin-bottom:0.75rem;">
             <label class="form-label" for="gsheet-url-input" style="font-size:0.78rem; font-weight:700; margin-bottom:0.35rem; display:block;">
               <i class="fa-brands fa-google-drive" style="color:#0ea5e9; margin-right:4px;"></i> Liên kết Google Sheets (Chia sẻ công khai hoặc Xuất bản web):
             </label>
-            <input type="url" id="gsheet-url-input" class="form-input" placeholder="https://docs.google.com/spreadsheets/d/1BxiMVs.../edit?usp=sharing" style="font-size:0.78rem; padding:0.5rem 0.65rem; width:100%;">
+            <input type="url" id="gsheet-url-input" class="form-input" placeholder="https://docs.google.com/spreadsheets/d/1lCHJzAgXeHj13K8avXetNlLKCmyCo_OHLNcPPh_bFRg/edit" style="font-size:0.78rem; padding:0.5rem 0.65rem; width:100%;">
             <div style="font-size:0.7rem; color:var(--text-muted); margin-top:0.35rem; line-height:1.4;">
-              * Yêu cầu bảng tính: Quyền <i>"Bất kỳ ai có liên kết đều có thể xem"</i>. Hệ thống sẽ tự động quét và phân tích các cột dịch tễ.
+              * Yêu cầu bảng tính: Quyền <i>"Bất kỳ ai có liên kết đều có thể xem"</i>. Hệ thống đọc trực tiếp dữ liệu CSV/JSON từ Google Sheets (không cần tải file Excel).
             </div>
           </div>
 
@@ -1760,21 +1815,21 @@
               <span>Tự động đồng bộ mỗi khi mở trang web</span>
             </label>
             <button type="button" class="btn-primary" onclick="handleManualGSheetSync()" style="font-size:0.78rem; padding:0.45rem 0.95rem; display:inline-flex; align-items:center; gap:0.4rem;">
-              <i class="fa-solid fa-arrows-rotate"></i> Đồng Bộ Ngay
+              <i class="fa-solid fa-arrows-rotate"></i> Đồng Bộ Google Sheets Ngay
             </button>
           </div>
         </div>
 
         <div id="excel-upload-msg" style="display:none; margin-top:0.75rem; padding:0.65rem 0.85rem; border-radius:6px; font-size:0.75rem;"></div>
 
-        <!-- KHU VỰC XUẤT FILE TOÀN HỆ THỐNG (1-CLICK DEPLOY) -->
+        <!-- ĐỒNG BỘ BÁO CÁO TỔNG HỢP CDC -->
         <div style="margin-top:1rem; padding-top:0.85rem; border-top:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
           <div style="flex:1; min-width:220px; font-size:0.72rem; color:var(--text-muted); line-height:1.4;">
-            <i class="fa-solid fa-globe" style="color:var(--accent-cyan); margin-right:4px;"></i>
-            Cập nhật vĩnh viễn cho <b>mọi người dùng khác</b> trên host mà không cần ai phải nạp lại?
+            <i class="fa-solid fa-tower-broadcast" style="color:var(--accent-cyan); margin-right:4px;"></i>
+            Làm mới tức thời số liệu 94 Xã/Phường &amp; ODN SXH từ Google Sheets báo cáo CDC Đà Nẵng:
           </div>
-          <button type="button" class="btn-secondary" onclick="exportDataEpidemiologyJs()" style="font-size:0.76rem; padding:0.45rem 0.85rem; border-color:var(--accent-cyan); color:var(--accent-cyan); font-weight:600; display:inline-flex; align-items:center; gap:0.35rem;" title="Tải về file data_epidemiology.js chuẩn để commit lên GitHub">
-            <i class="fa-solid fa-file-export"></i> Xuất file data_epidemiology.js
+          <button type="button" class="btn-secondary" onclick="syncMacroAndOdnNow()" style="font-size:0.76rem; padding:0.45rem 0.85rem; border-color:var(--accent-cyan); color:var(--accent-cyan); font-weight:600; display:inline-flex; align-items:center; gap:0.35rem;">
+            <i class="fa-solid fa-cloud-arrow-down"></i> Kéo Báo Cáo Tổng Hợp CDC
           </button>
         </div>
       </div>
@@ -2059,9 +2114,6 @@
   <!-- 5. Chart.js (Biểu đồ dịch tễ) -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 
-  <!-- 6. SheetJS (Đọc file Excel trực tiếp trên trình duyệt) -->
-  <script src="https://cdn.sheetjs.com/xlsx-0.18.5/package/dist/xlsx.full.min.js"></script>
-
   <!-- 7. CHẾ ĐỘ GIÁM SÁT TRỰC TUYẾN MÀN HÌNH TV (WALLBOARD MODE - ?mode=tv) -->
   <div id="tv-wallboard-view" class="tv-wallboard-root" style="display:none;" aria-label="Bảng giám sát trực tuyến CDC Đà Nẵng">
     <!-- Top Command Header -->
@@ -2231,15 +2283,15 @@
   </div>
 
   <!-- 8. DỮ LIỆU ĐỊA BÀN & DỊCH TỄ HỌC ĐÀ NẴNG -->
-  <script src="danang_districts.js?v=4.4.0"></script>
-  <script src="danang_facilities.js?v=4.4.0"></script>
-  <script src="data_epidemiology.js?v=4.4.0"></script>
-  <script src="data_cdc_2026_macro.js?v=4.4.0"></script>
-  <script src="data_odn_sxh.js?v=4.4.0"></script>
+  <script src="danang_districts.js?v=4.5.0"></script>
+  <script src="danang_facilities.js?v=4.5.0"></script>
+  <script src="data_epidemiology.js?v=4.5.0"></script>
+  <script src="data_cdc_2026_macro.js?v=4.5.0"></script>
+  <script src="data_odn_sxh.js?v=4.5.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=4.4.0"></script>
-  <script src="tv-dashboard.js?v=4.4.0"></script>
+  <script src="app.js?v=4.5.0"></script>
+  <script src="tv-dashboard.js?v=4.5.0"></script>
 
 </body>
 </html>

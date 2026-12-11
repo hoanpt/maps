@@ -41,12 +41,16 @@ const state = {
   },
   guestDistrictFilter: "all",
   guestRegionStats: [],
-  priorityWeek: 49,
-  prioritySort: "cum",
+  priorityWeek: 50,
+  prioritySort: "odn4w",
   campaignLiveMap: null,
   execHotspotWeeks: 1,
   execHotspotDisease: "ALL",
-  selectedExecHotspot: null
+  selectedExecHotspot: null,
+  homeGisOverlay: "campaign",
+  homeGisSelectedWard: "ALL",
+  homeGisListFilter: "ALL",
+  currentMainView: "dashboard"
 };
 window.state = state;
 
@@ -55,6 +59,7 @@ let map;
 let baseLayers = {};
 let layerGroups = {
   districts: null,      // Layer 1: Ranh giới hành chính
+  portalWards: null,    // Layer Portal: 20 xã/phường 01w vs 02w & chỉ số từ Portal
   odnMarkers: null,     // Layer ODN: Ổ dịch nhỏ SXH (Sheet ODN SXH)
   tcmMarkers: null,     // Layer TCM: Điểm nóng Tay chân miệng trên bản đồ
   caseMarkers: null,    // Layer 2: Điểm ca bệnh chi tiết (Admin / phân quyền)
@@ -86,6 +91,34 @@ const DISEASE_LABELS = {
   SOT_RET: "Sốt rét",
   KHAC: "Bệnh khác"
 };
+
+// DANH SÁCH 20 XÃ/PHƯỜNG NGUY CƠ CAO (RA QUÂN DIỆT LĂNG QUĂNG/BỌ GẬY 01 TUẦN/LẦN - TUẦN 50)
+const CANONICAL_HIGH_RISK_20_W50 = [
+  { ward: "Phường Ngũ Hành Sơn", cases4w: 1076, odn4w: 33 },
+  { ward: "Phường An Khê", cases4w: 480, odn4w: 32 },
+  { ward: "Phường Sơn Trà", cases4w: 413, odn4w: 16 },
+  { ward: "Phường Liên Chiểu", cases4w: 256, odn4w: 14 },
+  { ward: "Phường Hòa Xuân", cases4w: 201, odn4w: 13 },
+  { ward: "Phường Thanh Khê", cases4w: 418, odn4w: 12 },
+  { ward: "Phường An Hải", cases4w: 337, odn4w: 12 },
+  { ward: "Phường Cẩm Lệ", cases4w: 397, odn4w: 12 },
+  { ward: "Xã Thăng Bình", cases4w: 327, odn4w: 12 },
+  { ward: "Phường Hải Vân", cases4w: 211, odn4w: 10 },
+  { ward: "Phường Hòa Cường", cases4w: 304, odn4w: 9 },
+  { ward: "Phường Điện Bàn Đông", cases4w: 527, odn4w: 9 },
+  { ward: "Phường Điện Bàn Bắc", cases4w: 250, odn4w: 9 },
+  { ward: "Phường Hòa Khánh", cases4w: 204, odn4w: 8 },
+  { ward: "Phường Hải Châu", cases4w: 246, odn4w: 6 },
+  { ward: "Xã Hòa Tiến", cases4w: 62, odn4w: 6 },
+  { ward: "Xã Núi Thành", cases4w: 66, odn4w: 6 },
+  { ward: "Xã Thăng Trường", cases4w: 132, odn4w: 6 },
+  { ward: "Xã Đại Lộc", cases4w: 130, odn4w: 6 },
+  { ward: "Xã Hòa Vang", cases4w: 40, odn4w: 5 }
+];
+const CANONICAL_HIGH_RISK_20_MAP = new Map(
+  CANONICAL_HIGH_RISK_20_W50.map((x, idx) => [x.ward, { ...x, order: idx }])
+);
+window.CANONICAL_HIGH_RISK_20_W50 = CANONICAL_HIGH_RISK_20_W50;
 
 // ============================================================================
 // QUẢN LÝ GIAO DIỆN CHẾ ĐỘ SÁNG / TỐI (THEME MANAGER)
@@ -257,7 +290,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   try {
-    // 2. Khởi tạo bản đồ Leaflet
+    // 2. Gắn khung Bản đồ GIS vào cuối Trang chủ công khai & khởi tạo Leaflet
+    mountGisMapContainer("home");
     initMap();
   } catch (err) {
     console.error("Lỗi khởi tạo bản đồ:", err);
@@ -280,8 +314,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   try {
-    // 5. Cập nhật hiển thị lần đầu
+    // 5. Cập nhật hiển thị lần đầu (bao gồm Bản đồ GIS công khai trên Trang chủ)
+    applyOdnFilters();
     applyFilters();
+    updateGuestDashboard();
     
     // 6. Đồng bộ ngầm dữ liệu Google Sheet 2026 của CDC Đà Nẵng (nếu có mạng)
     if (window.cdcMacroService) {
@@ -545,6 +581,7 @@ function initMap() {
 
   // KHỞI TẠO CÁC LAYER GROUP
   layerGroups.districts = L.layerGroup().addTo(map);       // Layer 1
+  layerGroups.portalWards = L.layerGroup().addTo(map);     // Layer Portal (20w vs 02w & chỉ số)
   layerGroups.choropleth = L.layerGroup();                 // Layer 5
   layerGroups.bufferZone = L.layerGroup().addTo(map);      // Layer 3 (Vùng đệm 200m)
   layerGroups.tcmMarkers = L.layerGroup().addTo(map);      // Lớp Tay chân miệng (TCM)
@@ -926,22 +963,21 @@ function renderOdnLayersOnMap() {
 
 function updateEpidemiologyLayers() {
   // 1. Xóa sạch các lớp hiện tại
+  if (layerGroups.portalWards) layerGroups.portalWards.clearLayers();
   if (layerGroups.odnMarkers) layerGroups.odnMarkers.clearLayers();
   if (layerGroups.tcmMarkers) layerGroups.tcmMarkers.clearLayers();
   if (layerGroups.caseMarkers) layerGroups.caseMarkers.clearLayers();
   if (layerGroups.bufferZone) layerGroups.bufferZone.clearLayers();
   if (layerGroups.heatmap) layerGroups.heatmap.clearLayers();
 
-  // BẢO MẬT TUYỆT ĐỐI: CHỈ KHI ĐÃ ĐĂNG NHẬP MỚI VẼ TRÊN BẢN ĐỒ
   const isAuth = window.authService && window.authService.isAuthenticated();
-  if (!isAuth) {
-    return;
-  }
-
-  const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
+  const canViewCases = Boolean(isAuth && window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails());
   const mode = canViewCases ? (state.sidebarMapMode || "odn") : "odn";
 
-  // Mặc định (TYT, UBND, hoặc Admin ở chế độ ODN): Chỉ vẽ Ổ dịch nhỏ SXH (ODN SXH)
+  // Luôn vẽ lớp Portal phân vùng ra quân (01w vs 02w) & chỉ số 94 Xã/Phường (phi PII, mở công khai)
+  renderPortalOverlayLayer();
+
+  // Mặc định (Khách chưa đăng nhập, TYT, UBND, hoặc Admin ở chế độ ODN): Vẽ lớp ODN SXH & TCM (không có PII cá nhân)
   if (mode !== "cases") {
     renderOdnLayersOnMap();
     return;
@@ -2866,7 +2902,7 @@ window.stepPriorityWeek = function(delta) {
 };
 
 window.setPrioritySort = function(sortKey) {
-  state.prioritySort = sortKey || "cum";
+  state.prioritySort = sortKey || "odn4w";
   ["cum", "week", "rate", "4w"].forEach(k => {
     const btn = document.getElementById("psort-" + k);
     if (btn) btn.classList.toggle("active", state.prioritySort === k);
@@ -2877,17 +2913,27 @@ window.setPrioritySort = function(sortKey) {
 function getPriorityWardsMetrics(weekNum) {
   const macro = window.CDC_2026_MACRO_DATA;
   if (!macro || !Array.isArray(macro.wards)) return [];
-  const wk = Math.max(1, parseInt(weekNum, 10) || 49);
+  const wk = Math.max(1, parseInt(weekNum, 10) || getLatestPriorityWeek());
+  const isOfficialW50 = (wk === 50);
 
   const list = macro.wards.map(w => {
     const ws = w.w_sxh || [];
+    const wt = w.w_tcm || [];
     const wo = w.w_odn || [];
     const inWeek = ws[wk - 1] || 0;
     const cum = ws.length > 0 ? ws.slice(0, wk).reduce((a, b) => a + (b || 0), 0) : (w.sxh_cum || 0);
-    const sum4w = ws.length > 0 ? ws.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0) : (w.sxh_4w || 0);
+    const calc4w = ws.length > 0 ? ws.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0) : (w.sxh_4w || 0);
     const rate = w.pop > 0 ? (cum / w.pop) * 100000 : (w.sxh_rate || 0);
     const odnWeek = wo[wk - 1] || 0;
     const odnCum = wo.length > 0 ? wo.slice(0, wk).reduce((a, b) => a + (b || 0), 0) : (w.odn_cum || 0);
+    const calcOdn4w = wo.length > 0 ? wo.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0) : (w.odn_4w || 0);
+    const tcmWeek = wt[wk - 1] || 0;
+    const tcm4w = wt.length > 0 ? wt.slice(Math.max(0, wk - 4), wk).reduce((a, b) => a + (b || 0), 0) : 0;
+    const tcmCum = wt.length > 0 ? wt.slice(0, wk).reduce((a, b) => a + (b || 0), 0) : (w.tcm_cum || 0);
+
+    const ref20 = isOfficialW50 ? CANONICAL_HIGH_RISK_20_MAP.get(w.ward) : null;
+    const sum4w = ref20 ? Math.max(calc4w, ref20.cases4w) : calc4w;
+    const odn4w = ref20 ? Math.max(calcOdn4w, ref20.odn4w) : calcOdn4w;
 
     return {
       ward: w.ward,
@@ -2898,15 +2944,31 @@ function getPriorityWardsMetrics(weekNum) {
       rate,
       sum4w,
       odnWeek,
+      odn4w,
       odnCum,
-      isPriority20: false
+      tcmWeek,
+      tcm4w,
+      tcmCum,
+      highRiskOrder: ref20 ? ref20.order : 999,
+      isPriority20: Boolean(ref20)
     };
   });
 
-  // Đánh dấu Top 20 địa bàn trọng điểm theo Tổng số ca mắc SXHD tích lũy (đúng chuẩn Mục I.3 Báo cáo CDC)
-  const byCum = list.slice().sort((a, b) => b.cum - a.cum || b.inWeek - a.inWeek);
-  byCum.slice(0, 20).forEach(item => { item.isPriority20 = true; });
-  return byCum;
+  if (isOfficialW50) {
+    return list.slice().sort((a, b) => {
+      if (a.isPriority20 !== b.isPriority20) return a.isPriority20 ? -1 : 1;
+      if (a.isPriority20 && b.isPriority20) return a.highRiskOrder - b.highRiskOrder;
+      return b.odn4w - a.odn4w || b.sum4w - a.sum4w || b.cum - a.cum;
+    });
+  }
+
+  // Tuần khác Tuần 50 (VD: khi Google Sheet sang T51, T52): tự xếp Top 20 theo số ODN 4 tuần & Ca mắc 4 tuần
+  const byRisk = list.slice().sort((a, b) => b.odn4w - a.odn4w || b.sum4w - a.sum4w || b.cum - a.cum);
+  byRisk.slice(0, 20).forEach((item, i) => {
+    item.isPriority20 = true;
+    item.highRiskOrder = i;
+  });
+  return byRisk;
 }
 window.getPriorityWardsMetrics = getPriorityWardsMetrics;
 
@@ -2922,41 +2984,43 @@ function renderPriorityWardsTable() {
   const rg = ranges.find(r => r.num === wk);
   const dtStr = (rg && rg.from && rg.to) ? `(${rg.from} – ${rg.to})` : "";
   if (descEl) {
-    descEl.innerHTML = `Khung thời gian: <b>Tuần ${wk}</b> ${dtStr} • Top 20 xã/phường trọng điểm cần tập trung phòng, chống SXHD toàn thành phố`;
+    descEl.innerHTML = `Khung thời gian: <b>Tuần ${wk}</b> ${dtStr} • Top 20 xã/phường nguy cơ cao (diệt lăng quăng <b>01 tuần/lần</b>) • Bấm vào từng dòng để xem trên Bản đồ GIS`;
   }
 
   const allMetrics = getPriorityWardsMetrics(wk);
   const top20 = allMetrics.filter(x => x.isPriority20);
 
-  const sortMode = state.prioritySort || "cum";
+  const sortMode = state.prioritySort || "odn4w";
   top20.sort((a, b) => {
-    if (sortMode === "week") return b.inWeek - a.inWeek || b.cum - a.cum;
-    if (sortMode === "rate") return b.rate - a.rate || b.cum - a.cum;
-    if (sortMode === "4w") return b.sum4w - a.sum4w || b.cum - a.cum;
-    return b.cum - a.cum || b.inWeek - a.inWeek;
+    if (sortMode === "week") return b.inWeek - a.inWeek || b.odn4w - a.odn4w;
+    if (sortMode === "rate") return b.rate - a.rate || b.odn4w - a.odn4w;
+    if (sortMode === "4w") return b.sum4w - a.sum4w || b.odn4w - a.odn4w;
+    if (sortMode === "cum") return b.cum - a.cum || b.inWeek - a.inWeek;
+    return a.highRiskOrder - b.highRiskOrder || b.odn4w - a.odn4w || b.sum4w - a.sum4w;
   });
 
   tbody.innerHTML = top20.map((item, idx) => {
+    const safeWard = item.ward.replace(/'/g, "\\'");
     const rankStyle = idx < 3
       ? "background:rgba(239,68,68,0.22); color:#f87171; border:1px solid rgba(239,68,68,0.5);"
       : (idx < 10
           ? "background:rgba(249,115,22,0.18); color:#fb923c; border:1px solid rgba(249,115,22,0.45);"
           : "background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35);");
     return `
-      <tr>
+      <tr data-ward="${item.ward}" onclick="focusWardOnHomeGis('${safeWard}', true)" title="Bấm để xem thông số & phóng to ${item.ward} trên Bản đồ GIS">
         <td style="text-align:center;">
           <span style="display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; font-size:0.74rem; font-weight:700; ${rankStyle}">${idx + 1}</span>
         </td>
         <td>
-          <div style="font-weight:700; color:var(--text-main);">${item.ward}</div>
+          <div style="font-weight:700; color:var(--text-main);">${item.ward} <i class="fa-solid fa-location-dot" style="font-size:0.66rem; color:#38bdf8; opacity:0.8;"></i></div>
           <div style="font-size:0.68rem; color:var(--text-muted);">Khu vực: ${item.district} • Dân số: ${item.pop.toLocaleString("vi-VN")}</div>
         </td>
         <td style="text-align:right; font-weight:700; color:#fb923c;">${item.inWeek.toLocaleString("vi-VN")}</td>
         <td style="text-align:right; font-weight:700; color:var(--text-main); font-size:0.86rem;">${item.cum.toLocaleString("vi-VN")}</td>
         <td style="text-align:right; font-weight:600; color:${item.rate >= 1000 ? '#ef4444' : '#38bdf8'};">${item.rate.toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
-        <td style="text-align:right; font-weight:600; color:#eab308;">${item.sum4w.toLocaleString("vi-VN")}</td>
+        <td style="text-align:right; font-weight:700; color:#d97706;">${item.sum4w.toLocaleString("vi-VN")}</td>
         <td style="text-align:right; font-size:0.76rem;">
-          <b style="color:#f43f5e;">${item.odnWeek}</b> ổ / <span style="color:var(--text-muted);">${item.odnCum} lũy kế</span>
+          <b style="color:#f43f5e;">${item.odn4w} ODN 4T</b> / <span style="color:var(--text-muted);">${item.odnCum} lũy kế</span>
         </td>
         <td style="text-align:center;">
           <span style="display:inline-flex; align-items:center; gap:0.25rem; padding:0.18rem 0.5rem; border-radius:9999px; background:rgba(239,68,68,0.16); color:#f87171; border:1px solid rgba(239,68,68,0.4); font-size:0.68rem; font-weight:700; white-space:nowrap;">
@@ -3016,9 +3080,10 @@ function renderCampaignMucVI(precomputedMetrics) {
       barColor = "#eab308";
     }
 
+    const safeWard = item.ward.replace(/'/g, "\\'");
     const pctBar = Math.min(100, Math.max(8, Math.round(((item.cum || 0) / maxCum) * 100)));
     return `
-      <div class="district-risk-card ${riskClass}">
+      <div class="district-risk-card ${riskClass}" data-ward="${item.ward}" onclick="focusWardOnHomeGis('${safeWard}', true)" title="Bấm để xem ${item.ward} trên Bản đồ GIS">
         <div class="d-risk-header" style="display:flex; justify-content:space-between; align-items:center; gap:0.35rem;">
           <div style="display:flex; align-items:center; gap:0.3rem; flex-wrap:wrap;">
             <span class="d-name" style="font-weight:700; font-size:0.82rem;">${item.ward}</span>
@@ -3209,6 +3274,9 @@ function updateGuestDashboard() {
 
     // Cập nhật 15 Khu vực theo dữ liệu 94 Xã/Phường
     updateGuestDistrictsAnalysisFromMacro(macro);
+
+    // Cập nhật Bản đồ GIS công khai cuối Trang chủ & Thông số từng Xã/Phường
+    renderHomeGisSection();
     return;
   }
 
@@ -3433,7 +3501,7 @@ function renderExecutiveHotspots() {
     const diff = res.totalFocus - (res.prevPeriodFocus || 0);
     const diffPct = res.prevPeriodFocus > 0 ? Math.round((diff / res.prevPeriodFocus) * 100) : 0;
     const diffHtml = res.prevPeriodFocus > 0
-      ? `<span style="color:${diff >= 0 ? '#f87171' : '#34d399'}; font-weight:700;">${diff >= 0 ? '▲ +' : '▼ '}${diffPct}%</span> so với kỳ trước (${res.prevPeriodFocus.toLocaleString("vi-VN")} ca)`
+      ? `<span class="${diff >= 0 ? 'trend-red' : 'trend-emerald'}" style="font-weight:700;">${diff >= 0 ? '▲ +' : '▼ '}${diffPct}%</span> so với kỳ trước (${res.prevPeriodFocus.toLocaleString("vi-VN")} ca)`
       : `Kỳ đầu năm báo cáo`;
     const covPct = res.totalWardsCount > 0 ? Math.round((res.activeWardsCount / res.totalWardsCount) * 100) : 0;
     const centPct = res.totalFocus > 0 ? Math.round((res.centralCases / res.totalFocus) * 100) : 0;
@@ -4075,9 +4143,408 @@ function renderGuestDistrictTable(stats, total) {
 // ============================================================================
 // ĐIỀU PHỐI CHẾ ĐỘ HIỂN THỊ: GUEST DASHBOARD VS AUTHENTICATED GIS MAP
 // ============================================================================
+// ============================================================================
+// BẢN ĐỒ GIS TRỰC TUYẾN CÔNG KHAI TRÊN TRANG CHỦ & TƯƠNG TÁC PORTAL
+// ============================================================================
+function mountGisMapContainer(targetMode) {
+  const mapEl = document.getElementById("map");
+  const layerControl = document.getElementById("gis-layer-control");
+  const mapLegend = document.getElementById("gis-map-legend");
+  const timeDock = document.getElementById("gis-time-dock");
+  const homeSlot = document.getElementById("home-map-slot");
+  const fullContainer = document.querySelector("main.map-container");
+
+  if (!mapEl) return;
+
+  if (targetMode === "home" && homeSlot) {
+    if (mapEl.parentElement !== homeSlot) homeSlot.appendChild(mapEl);
+    if (layerControl && layerControl.parentElement !== homeSlot) homeSlot.appendChild(layerControl);
+    if (mapLegend && mapLegend.parentElement !== homeSlot) homeSlot.appendChild(mapLegend);
+    mapEl.style.display = "block";
+    if (layerControl) layerControl.style.display = "block";
+    if (mapLegend) mapLegend.style.display = "block";
+    if (timeDock) timeDock.style.display = "none";
+  } else if (fullContainer) {
+    if (mapEl.parentElement !== fullContainer) fullContainer.appendChild(mapEl);
+    if (layerControl && layerControl.parentElement !== fullContainer) fullContainer.appendChild(layerControl);
+    if (mapLegend && mapLegend.parentElement !== fullContainer) fullContainer.appendChild(mapLegend);
+    if (timeDock && timeDock.parentElement !== fullContainer) fullContainer.appendChild(timeDock);
+    mapEl.style.display = "block";
+    if (layerControl) layerControl.style.display = "block";
+    if (mapLegend) mapLegend.style.display = "block";
+  }
+
+  if (map) {
+    setTimeout(() => {
+      try {
+        map.invalidateSize();
+      } catch (_) {}
+    }, 80);
+  }
+}
+window.mountGisMapContainer = mountGisMapContainer;
+
+window.scrollToHomeGis = function() {
+  const guestView = document.getElementById("guest-view");
+  const isAuth = window.authService && window.authService.isAuthenticated();
+  if (isAuth && guestView && guestView.style.display === "none") {
+    switchMainView("dashboard");
+  }
+  const sec = document.getElementById("home-gis-section");
+  if (sec) {
+    sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => map && map.invalidateSize(), 350);
+  }
+};
+
+window.setHomeGisOverlay = function(overlayKey) {
+  state.homeGisOverlay = overlayKey || "campaign";
+  document.querySelectorAll("#home-gis-overlay-pills .gis-metric-pill").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.overlay === state.homeGisOverlay);
+  });
+  renderHomeGisWardList();
+  renderHomeGisWardDetail();
+  updateEpidemiologyLayers();
+};
+
+window.setHomeGisListFilter = function(groupKey) {
+  state.homeGisListFilter = groupKey || "ALL";
+  document.querySelectorAll(".home-gis-group-tabs .hgl-tab").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.group === state.homeGisListFilter);
+  });
+  renderHomeGisWardList();
+};
+
+window.resetHomeGisWard = function() {
+  focusWardOnHomeGis("ALL", false);
+};
+
+window.focusWardOnHomeGis = function(wardName, shouldScroll = false) {
+  const target = wardName || "ALL";
+  state.homeGisSelectedWard = target;
+
+  const sel = document.getElementById("home-gis-ward-select");
+  if (sel) sel.value = target;
+
+  const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+  if (!userScopeWard || userScopeWard === "ALL") {
+    state.odnFilterWard = target;
+  }
+
+  if (shouldScroll) {
+    const sec = document.getElementById("home-gis-section");
+    if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  renderHomeGisWardDetail();
+  renderHomeGisWardList();
+  applyOdnFilters();
+  if (!map) return;
+
+  if (target === "ALL") {
+    map.flyTo([16.0, 108.18], 10, { duration: 0.9 });
+  } else {
+    const coords = (window.WARD_COORDS_MAP || {})[target];
+    if (coords && coords.length === 2) {
+      map.flyTo(coords, 13, { duration: 1.0 });
+    }
+    setTimeout(() => {
+      if (!layerGroups.portalWards) return;
+      layerGroups.portalWards.eachLayer(l => {
+        if (l.options && l.options.wardName === target && typeof l.openPopup === "function") {
+          l.openPopup();
+        }
+      });
+    }, 350);
+  }
+};
+
+function renderHomeGisSection() {
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  const metrics = getPriorityWardsMetrics(wk);
+  const sel = document.getElementById("home-gis-ward-select");
+  if (sel) {
+    const cur = state.homeGisSelectedWard || "ALL";
+    sel.innerHTML = `<option value="ALL">Tất cả ${metrics.length} Xã/Phường (Toàn TP Đà Nẵng)</option>` +
+      metrics.map(m => {
+        const tag = m.isPriority20 ? "⚠️ 01w" : "✓ 02w";
+        return `<option value="${m.ward}" ${cur === m.ward ? "selected" : ""}>[${tag}] ${m.ward} (${m.sum4w.toLocaleString("vi-VN")} ca 4T • ${m.odn4w} ODN)</option>`;
+      }).join("");
+  }
+
+  const count20 = metrics.filter(m => m.isPriority20).length;
+  const tab1w = document.querySelector('.hgl-tab[data-group="1W"]');
+  if (tab1w) tab1w.innerText = `01w (${count20})`;
+
+  renderHomeGisWardDetail();
+  renderHomeGisWardList();
+  updateEpidemiologyLayers();
+}
+window.renderHomeGisSection = renderHomeGisSection;
+
+function renderHomeGisWardDetail() {
+  const box = document.getElementById("home-gis-ward-detail");
+  if (!box) return;
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  const metrics = getPriorityWardsMetrics(wk);
+  const target = state.homeGisSelectedWard || "ALL";
+  const allOdns = state.odnList || [];
+
+  if (target === "ALL" || !metrics.some(m => m.ward === target)) {
+    const p20 = metrics.filter(m => m.isPriority20);
+    const total4wSxh = metrics.reduce((s, m) => s + (m.sum4w || 0), 0);
+    const total4wOdn = metrics.reduce((s, m) => s + (m.odn4w || 0), 0);
+    const pendingOdn = allOdns.filter(o => o.status === "PENDING").length;
+    const done1Odn = allOdns.filter(o => o.status === "DONE_1").length;
+    const done2Odn = allOdns.filter(o => o.status === "DONE_2").length;
+
+    box.innerHTML = `
+      <div class="hg-detail-top">
+        <div>
+          <div class="hg-ward-title">Toàn TP Đà Nẵng (${metrics.length} Xã/Phường)</div>
+          <div class="hg-ward-sub">Báo cáo Tuần ${wk} • Đã đồng bộ Google Sheets</div>
+        </div>
+        <span class="hg-risk-badge hg-risk-1w"><i class="fa-solid fa-triangle-exclamation"></i> ${p20.length} vùng 01w</span>
+      </div>
+      <div class="hg-metrics-grid">
+        <div class="hg-metric-box">
+          <div class="hg-m-lbl">Ra quân 01 tuần/lần</div>
+          <div class="hg-m-val" style="color:#ef4444;">${p20.length} xã/phường</div>
+          <div class="hg-m-sub">Nguy cơ cao diệt LQ/BG</div>
+        </div>
+        <div class="hg-metric-box">
+          <div class="hg-m-lbl">Ra quân 02 tuần/lần</div>
+          <div class="hg-m-val" style="color:#10b981;">${metrics.length - p20.length} xã/phường</div>
+          <div class="hg-m-sub">Duy trì giám sát định kỳ</div>
+        </div>
+        <div class="hg-metric-box">
+          <div class="hg-m-lbl">SXH 4 Tuần gần nhất</div>
+          <div class="hg-m-val" style="color:#f97316;">${total4wSxh.toLocaleString("vi-VN")} ca</div>
+          <div class="hg-m-sub">${total4wOdn.toLocaleString("vi-VN")} ODN trong 4 tuần</div>
+        </div>
+        <div class="hg-metric-box">
+          <div class="hg-m-lbl">Ổ dịch nhỏ (ODN SXH)</div>
+          <div class="hg-m-val">${allOdns.length.toLocaleString("vi-VN")} ổ</div>
+          <div class="hg-m-sub">Chưa XL: <b style="color:#ef4444;">${pendingOdn}</b> • L1: ${done1Odn} • L2: ${done2Odn}</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const item = metrics.find(m => m.ward === target);
+  const rankIdx = metrics.slice().sort((a, b) => b.cum - a.cum).findIndex(m => m.ward === target) + 1;
+  const wardOdns = allOdns.filter(o => o.ward === target);
+  const wPending = wardOdns.filter(o => o.status === "PENDING").length;
+  const wDone1 = wardOdns.filter(o => o.status === "DONE_1").length;
+  const wDone2 = wardOdns.filter(o => o.status === "DONE_2").length;
+
+  box.innerHTML = `
+    <div class="hg-detail-top">
+      <div>
+        <div class="hg-ward-title">${item.ward}</div>
+        <div class="hg-ward-sub">Khu vực ${item.district} • Dân số: ${item.pop.toLocaleString("vi-VN")} • Hạng #${rankIdx}/${metrics.length}</div>
+      </div>
+      <span class="hg-risk-badge ${item.isPriority20 ? "hg-risk-1w" : "hg-risk-2w"}">
+        <i class="fa-solid ${item.isPriority20 ? "fa-triangle-exclamation" : "fa-circle-check"}"></i>
+        ${item.isPriority20 ? "Ra quân 01 tuần/lần" : "Ra quân 02 tuần/lần"}
+      </span>
+    </div>
+    <div class="hg-metrics-grid">
+      <div class="hg-metric-box">
+        <div class="hg-m-lbl">SXH 4 Tuần / Tuần ${wk}</div>
+        <div class="hg-m-val" style="color:#f97316;">${item.sum4w.toLocaleString("vi-VN")} ca</div>
+        <div class="hg-m-sub">Tuần ${wk}: <b>${item.inWeek.toLocaleString("vi-VN")}</b> • ODN 4T: <b>${item.odn4w}</b></div>
+      </div>
+      <div class="hg-metric-box">
+        <div class="hg-m-lbl">SXH Lũy kế &amp; Tỷ suất</div>
+        <div class="hg-m-val">${item.cum.toLocaleString("vi-VN")} ca</div>
+        <div class="hg-m-sub">Tỷ suất: <b>${item.rate.toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</b> /100k</div>
+      </div>
+      <div class="hg-metric-box">
+        <div class="hg-m-lbl">Tay Chân Miệng (TCM)</div>
+        <div class="hg-m-val" style="color:#d97706;">${item.tcmCum.toLocaleString("vi-VN")} ca</div>
+        <div class="hg-m-sub">Tuần ${wk}: <b>${item.tcmWeek}</b> • 4T: <b>${item.tcm4w}</b></div>
+      </div>
+      <div class="hg-metric-box">
+        <div class="hg-m-lbl">Tiến độ ODN (${wardOdns.length} ghim)</div>
+        <div class="hg-m-val" style="color:${wPending > 0 ? "#ef4444" : "#10b981"};">${wPending > 0 ? `${wPending} chưa XL` : "Đạt 100%"}</div>
+        <div class="hg-m-sub">L1: ${wDone1} • L2: ${wDone2} • Báo cáo lũy kế: ${item.odnCum}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderHomeGisWardList() {
+  const listEl = document.getElementById("home-gis-ward-list");
+  if (!listEl) return;
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  let metrics = getPriorityWardsMetrics(wk);
+  const group = state.homeGisListFilter || "ALL";
+  const query = normalizeVnSearch(document.getElementById("home-gis-ward-search")?.value || "");
+
+  if (group === "1W") metrics = metrics.filter(m => m.isPriority20);
+  else if (group === "2W") metrics = metrics.filter(m => !m.isPriority20);
+
+  if (query) {
+    metrics = metrics.filter(m => normalizeVnSearch(m.ward + " " + m.district).includes(query));
+  }
+
+  const ov = state.homeGisOverlay || "campaign";
+  listEl.innerHTML = metrics.length === 0
+    ? `<div style="font-size:0.74rem; color:var(--text-muted); padding:0.5rem;">Không tìm thấy địa bàn phù hợp.</div>`
+    : metrics.map(m => {
+        const safeWard = m.ward.replace(/'/g, "\\'");
+        const active = state.homeGisSelectedWard === m.ward ? "active" : "";
+        let metricHtml = "";
+        if (ov === "sxh_week") metricHtml = `<span style="color:#f97316;">${m.inWeek} ca T${wk}</span>`;
+        else if (ov === "sxh_cum") metricHtml = `<span>${m.cum.toLocaleString("vi-VN")} lũy kế</span>`;
+        else if (ov === "sxh_rate") metricHtml = `<span style="color:#38bdf8;">${m.rate.toFixed(1)} /100k</span>`;
+        else if (ov === "tcm_cum") metricHtml = `<span style="color:#d97706;">${m.tcmCum.toLocaleString("vi-VN")} TCM</span>`;
+        else if (ov === "odn_sxh") metricHtml = `<span style="color:#f43f5e;">${m.odn4w} ODN 4T</span>`;
+        else metricHtml = `<span style="color:${m.isPriority20 ? "#ef4444" : "#10b981"};">${m.isPriority20 ? `01w • ${m.odn4w} ODN` : `02w • ${m.sum4w} ca`}</span>`;
+
+        return `
+          <button type="button" class="hg-ward-row ${active}" onclick="focusWardOnHomeGis('${safeWard}', false)">
+            <div>
+              <div class="hg-wr-name">${m.ward}</div>
+              <div class="hg-wr-sub">${m.district} • 4T: ${m.sum4w.toLocaleString("vi-VN")} ca, ${m.odn4w} ODN</div>
+            </div>
+            <div class="hg-wr-val">${metricHtml}</div>
+          </button>`;
+      }).join("");
+}
+window.renderHomeGisWardList = renderHomeGisWardList;
+
+function renderPortalOverlayLayer() {
+  if (!layerGroups.portalWards || !map) return;
+  layerGroups.portalWards.clearLayers();
+
+  const chkPortal = document.getElementById("chk-layer-portal");
+  if (chkPortal && !chkPortal.checked) {
+    if (map.hasLayer(layerGroups.portalWards)) map.removeLayer(layerGroups.portalWards);
+    return;
+  }
+  if (!map.hasLayer(layerGroups.portalWards)) map.addLayer(layerGroups.portalWards);
+
+  const wk = state.priorityWeek || getLatestPriorityWeek();
+  const metrics = getPriorityWardsMetrics(wk);
+  const coordsMap = window.WARD_COORDS_MAP || {};
+  const ov = state.homeGisOverlay || "campaign";
+  const selectedWard = state.homeGisSelectedWard || "ALL";
+  const userScopeWard = window.authService ? window.authService.getUserScopeWard() : null;
+
+  metrics.forEach(item => {
+    if (userScopeWard && userScopeWard !== "ALL" && item.ward !== userScopeWard) return;
+    const coords = coordsMap[item.ward];
+    if (!coords || coords.length !== 2) return;
+
+    const isHigh = item.isPriority20;
+    const isSel = (selectedWard === item.ward);
+    const baseRadius = ov === "campaign"
+      ? (isHigh ? 1300 : 650)
+      : Math.min(2000, Math.max(480, 420 + (ov === "sxh_cum" ? item.cum * 0.65 : (ov === "sxh_rate" ? item.rate * 0.55 : item.sum4w * 1.4))));
+    const zoneColor = isHigh ? "#dc2626" : "#0ea5e9";
+
+    const zoneCircle = L.circle(coords, {
+      radius: isSel ? Math.max(baseRadius, 1400) : baseRadius,
+      color: isSel ? "#facc15" : zoneColor,
+      weight: isSel ? 2.5 : (isHigh ? 1.8 : 1.0),
+      dashArray: isHigh ? "" : "4, 4",
+      fillColor: zoneColor,
+      fillOpacity: isSel ? 0.24 : (isHigh ? 0.17 : 0.07)
+    });
+    zoneCircle.addTo(layerGroups.portalWards);
+
+    let badgeVal = "";
+    let metricTitle = "";
+    if (ov === "sxh_4w") {
+      badgeVal = String(item.sum4w);
+      metricTitle = "SXH 4 Tuần gần nhất";
+    } else if (ov === "sxh_week") {
+      badgeVal = String(item.inWeek);
+      metricTitle = `SXH Tuần ${wk}`;
+    } else if (ov === "sxh_cum") {
+      badgeVal = String(item.cum);
+      metricTitle = "SXH Lũy kế 2026";
+    } else if (ov === "sxh_rate") {
+      badgeVal = String(Math.round(item.rate));
+      metricTitle = "Tỷ suất / 100k dân";
+    } else if (ov === "tcm_cum") {
+      badgeVal = String(item.tcmCum);
+      metricTitle = "TCM Lũy kế 2026";
+    } else if (ov === "odn_sxh") {
+      badgeVal = String(item.odn4w);
+      metricTitle = "ODN SXH 4 Tuần";
+    } else {
+      badgeVal = isHigh ? `01w (${item.odn4w})` : "02w";
+      metricTitle = "Chế độ Ra quân Diệt LQ";
+    }
+
+    const showBadge = (ov !== "campaign") || isHigh || isSel || item.sum4w >= 120;
+    const size = isHigh || isSel ? (ov === "campaign" ? [56, 22] : [44, 22]) : [34, 20];
+    const popupHtml = `
+      <div class="case-popup" style="min-width:225px;">
+        <div class="case-popup-header">
+          <span class="case-popup-title">${item.ward}</span>
+          <span class="badge-disease" style="background:${isHigh ? "rgba(239,68,68,0.18)" : "rgba(16,185,129,0.18)"}; color:${isHigh ? "#ef4444" : "#10b981"}; border:1px solid ${isHigh ? "#ef4444" : "#10b981"};">
+            ${isHigh ? "Ra quân 01 tuần/lần" : "Ra quân 02 tuần/lần"}
+          </span>
+        </div>
+        <div class="case-popup-body">
+          <div class="case-popup-row"><span class="case-popup-label">Khu vực / Dân số:</span><span class="case-popup-val">${item.district} (${item.pop.toLocaleString("vi-VN")})</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">${metricTitle}:</span><span class="case-popup-val" style="font-weight:800; color:#38bdf8;">${badgeVal}</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">SXH Tuần ${wk} / 4 Tuần:</span><span class="case-popup-val"><b>${item.inWeek}</b> ca / <b>${item.sum4w.toLocaleString("vi-VN")}</b> ca</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">SXH Lũy kế / 100k:</span><span class="case-popup-val">${item.cum.toLocaleString("vi-VN")} ca (${item.rate.toFixed(1)})</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">TCM Lũy kế / 4 Tuần:</span><span class="case-popup-val">${item.tcmCum.toLocaleString("vi-VN")} / ${item.tcm4w} ca</span></div>
+          <div class="case-popup-row"><span class="case-popup-label">ODN SXH (4T / Lũy kế):</span><span class="case-popup-val" style="color:#f43f5e; font-weight:700;">${item.odn4w} ODN 4T / ${item.odnCum} lũy kế</span></div>
+        </div>
+      </div>
+    `;
+
+    if (showBadge) {
+      const icon = L.divIcon({
+        className: "portal-ward-divicon",
+        html: `<div class="portal-map-marker-badge ${isHigh ? "portal-map-marker-1w" : "portal-map-marker-2w"} ${isSel ? "portal-map-marker-selected" : ""}" style="min-width:${size[0]}px; height:${size[1]}px; padding:0 6px; font-size:10px;">${badgeVal}</div>`,
+        iconSize: size,
+        iconAnchor: [size[0] / 2, size[1] / 2]
+      });
+      const mk = L.marker(coords, { icon, wardName: item.ward });
+      mk.bindPopup(popupHtml);
+      mk.on("click", () => {
+        state.homeGisSelectedWard = item.ward;
+        const sel = document.getElementById("home-gis-ward-select");
+        if (sel) sel.value = item.ward;
+        renderHomeGisWardDetail();
+        renderHomeGisWardList();
+      });
+      mk.addTo(layerGroups.portalWards);
+    } else {
+      const dot = L.circleMarker(coords, {
+        radius: 4.5,
+        color: "#ffffff",
+        weight: 1,
+        fillColor: zoneColor,
+        fillOpacity: 0.78,
+        wardName: item.ward
+      });
+      dot.bindPopup(popupHtml);
+      dot.on("click", () => {
+        state.homeGisSelectedWard = item.ward;
+        const sel = document.getElementById("home-gis-ward-select");
+        if (sel) sel.value = item.ward;
+        renderHomeGisWardDetail();
+        renderHomeGisWardList();
+      });
+      dot.addTo(layerGroups.portalWards);
+    }
+  });
+}
+
 function updateViewMode() {
   const isAuth = window.authService && window.authService.isAuthenticated();
   const user = window.authService ? window.authService.getCurrentUser() : null;
+  const canViewCases = Boolean(isAuth && window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails());
   const guestView = document.getElementById("guest-view");
   const mapEl = document.getElementById("map");
   const layerControl = document.getElementById("gis-layer-control");
@@ -4093,25 +4560,18 @@ function updateViewMode() {
   const sidebar = document.getElementById("sidebar");
 
   if (!isAuth) {
-    // CHẾ ĐỘ KHÁCH: KHÔNG CÓ BẢN ĐỒ, KHÔNG CHO PHÉP ZOOM
+    state.currentMainView = "dashboard";
+    state.sidebarMapMode = "odn";
     if (viewToggle) viewToggle.style.display = "none";
     if (guestView) guestView.style.display = "block";
-    if (mapEl) mapEl.style.display = "none";
-    if (layerControl) layerControl.style.display = "none";
-    if (mapLegend) mapLegend.style.display = "none";
-    if (timeDock) timeDock.style.display = "none";
     if (simBanner) simBanner.style.display = "none";
     if (btnSim) btnSim.style.display = "none";
     if (btnUpload) btnUpload.style.display = "none";
     if (sidebarToggle) sidebarToggle.style.display = "none";
     if (sidebar) sidebar.style.display = "none";
 
-    // XÓA TOÀN BỘ CÁC ĐIỂM / LỚP TRÊN BẢN ĐỒ ĐỂ TUYỆT ĐỐI BẢO MẬT
     if (layerGroups.caseMarkers) layerGroups.caseMarkers.clearLayers();
-    if (layerGroups.bufferZone) layerGroups.bufferZone.clearLayers();
-    if (layerGroups.heatmap) layerGroups.heatmap.clearLayers();
-
-    // Cập nhật thông tin tổng quan ca bệnh Đà Nẵng
+    mountGisMapContainer("home");
     updateGuestDashboard();
   } else {
     // CHẾ ĐỘ ĐÃ ĐĂNG NHẬP (ADMIN, TYT HOẶC UBND): HIỆN BỘ CHUYỂN GÓC NHÌN & BẢN ĐỒ ODN SXH
@@ -4143,17 +4603,7 @@ function updateViewMode() {
     if (c1Title) c1Title.innerText = activeMode === "odn" ? "TRẠNG THÁI XỬ LÝ ODN SXH" : "CƠ CẤU BỆNH TẬT";
     if (c2Title) c2Title.innerText = activeMode === "odn" ? "DIỄN TIẾN ODN THEO TUẦN" : "DIỄN TIẾN THEO THÁNG";
 
-    if (viewToggle) viewToggle.style.display = "inline-flex";
-    if (btnViewMap) btnViewMap.classList.add("active");
-    if (btnViewDash) btnViewDash.classList.remove("active");
-
-    if (guestView) guestView.style.display = "none";
-    if (mapEl) mapEl.style.display = "block";
-    if (layerControl) layerControl.style.display = "block";
-    if (mapLegend) mapLegend.style.display = "block";
-    if (timeDock) timeDock.style.display = "block";
-    if (sidebarToggle) sidebarToggle.style.display = "";
-    if (sidebar) sidebar.style.display = "";
+    if (viewToggle) viewToggle.style.display = canViewCases ? "inline-flex" : "none";
 
     if (user && user.role === "ADMIN") {
       if (btnSim) btnSim.style.display = "flex";
@@ -4163,25 +4613,8 @@ function updateViewMode() {
       if (btnUpload) btnUpload.style.display = "none";
     }
 
-    // Leaflet cần invalidateSize để hiển thị đúng khung hình khi từ display:none sang display:block
-    if (map) {
-      setTimeout(() => {
-        try {
-          map.invalidateSize();
-          if (activeMode === "odn") applyOdnFilters();
-          else updateEpidemiologyLayers();
-        } catch (err) {
-          console.warn("Lỗi cập nhật lớp dịch tễ sau đăng nhập:", err);
-        }
-      }, 150);
-    } else {
-      try {
-        if (activeMode === "odn") applyOdnFilters();
-        else updateEpidemiologyLayers();
-      } catch (err) {
-        console.warn("Lỗi cập nhật lớp dịch tễ:", err);
-      }
-    }
+    const targetView = canViewCases ? (state.currentMainView || "dashboard") : "dashboard";
+    switchMainView(targetView);
   }
 }
 window.updateViewMode = updateViewMode;
@@ -4189,47 +4622,45 @@ window.updateViewMode = updateViewMode;
 // Chuyển đổi giữa góc nhìn Bản đồ GIS và Dashboard Trang chủ khi đã đăng nhập
 function switchMainView(view) {
   const isAuth = window.authService && window.authService.isAuthenticated();
-  if (!isAuth) return;
+  const canViewCases = Boolean(isAuth && window.authService.canViewCaseDetails && window.authService.canViewCaseDetails());
+  const nextView = (view === "map" && canViewCases) ? "map" : "dashboard";
+  state.currentMainView = nextView;
 
   const btnMap = document.getElementById("btn-view-map");
   const btnDash = document.getElementById("btn-view-dashboard");
   const guestView = document.getElementById("guest-view");
-  const mapEl = document.getElementById("map");
-  const layerControl = document.getElementById("gis-layer-control");
-  const mapLegend = document.getElementById("gis-map-legend");
   const timeDock = document.getElementById("gis-time-dock");
+  const sidebar = document.getElementById("sidebar");
+  const sidebarToggle = document.getElementById("sidebar-toggle");
 
-  if (view === "dashboard") {
+  if (nextView === "dashboard") {
     if (btnDash) btnDash.classList.add("active");
     if (btnMap) btnMap.classList.remove("active");
-
     if (guestView) guestView.style.display = "block";
-    if (mapEl) mapEl.style.display = "none";
-    if (layerControl) layerControl.style.display = "none";
-    if (mapLegend) mapLegend.style.display = "none";
+    if (sidebar) sidebar.style.display = "none";
+    if (sidebarToggle) sidebarToggle.style.display = "none";
     if (timeDock) timeDock.style.display = "none";
 
+    mountGisMapContainer("home");
     updateGuestDashboard();
   } else {
     if (btnMap) btnMap.classList.add("active");
     if (btnDash) btnDash.classList.remove("active");
-
     if (guestView) guestView.style.display = "none";
-    if (mapEl) mapEl.style.display = "block";
-    if (layerControl) layerControl.style.display = "block";
-    if (mapLegend) mapLegend.style.display = "block";
+    if (sidebar) sidebar.style.display = "";
+    if (sidebarToggle) sidebarToggle.style.display = "";
     if (timeDock) timeDock.style.display = "block";
 
-    if (map) {
-      setTimeout(() => {
-        try {
-          map.invalidateSize();
-          updateEpidemiologyLayers();
-        } catch (err) {
-          console.warn("Lỗi refresh Leaflet map:", err);
-        }
-      }, 100);
-    }
+    mountGisMapContainer("fullscreen");
+    setTimeout(() => {
+      try {
+        if (map) map.invalidateSize();
+        if (state.sidebarMapMode === "cases") updateEpidemiologyLayers();
+        else applyOdnFilters();
+      } catch (err) {
+        console.warn("Lỗi refresh Leaflet map:", err);
+      }
+    }, 100);
   }
 }
 window.switchMainView = switchMainView;
@@ -4435,8 +4866,8 @@ function initUIEvents() {
     document.getElementById("modal-sim").classList.remove("active");
   });
 
-  // Layer Switcher Checkboxes (Hiển thị theo lớp dịch bệnh SXH, TCM & Lớp bổ trợ)
-  ["chk-layer-sxh", "chk-layer-tcm", "chk-layer-other"].forEach(chkId => {
+  // Layer Switcher Checkboxes (Hiển thị theo lớp dịch bệnh SXH, TCM, Portal & Lớp bổ trợ)
+  ["chk-layer-portal", "chk-layer-sxh", "chk-layer-tcm", "chk-layer-other"].forEach(chkId => {
     const el = document.getElementById(chkId);
     if (el) {
       el.addEventListener("change", () => updateEpidemiologyLayers());
@@ -4471,13 +4902,13 @@ function initUIEvents() {
     }
   });
 
-  // Upload Modal Open/Close (Chỉ Admin CDC mới được nạp Excel)
+  // Google Sheets Config Modal Open/Close (Chỉ Admin CDC cấu hình nguồn Sheet chi tiết)
   const uploadBtn = document.getElementById("btn-open-upload");
   const uploadModal = document.getElementById("modal-upload");
   if (uploadBtn && uploadModal) {
     uploadBtn.addEventListener("click", () => {
       if (!window.authService || !window.authService.isAdmin()) {
-        alert("Chỉ Quản trị viên (Admin CDC) mới có quyền nạp và cập nhật dữ liệu Excel dịch bệnh!");
+        alert("Chỉ Quản trị viên (Admin CDC) mới có quyền cấu hình nguồn Google Sheets!");
         if (!window.authService || !window.authService.isAuthenticated()) {
           openLoginModal();
         }
@@ -4489,9 +4920,6 @@ function initUIEvents() {
     });
     document.getElementById("btn-close-upload").addEventListener("click", () => uploadModal.classList.remove("active"));
   }
-
-  // Xử lý nạp file Excel trực tiếp qua SheetJS
-  initExcelUpload();
 }
 
 function populateWardDropdown() {
@@ -4529,43 +4957,58 @@ function populateWardDropdown() {
 }
 
 // ============================================================================
-// TÍNH NĂNG NẠP FILE EXCEL TRỰC TIẾP (SHEETJS IN-BROWSER PARSER)
+// ĐỌC & ĐỒNG BỘ DỮ LIỆU TRỰC TIẾP TỪ GOOGLE SHEETS (KHÔNG DÙNG EXCEL/SHEETJS)
 // ============================================================================
-function initExcelUpload() {
-  const dropzone = document.getElementById("excel-dropzone");
-  const fileInput = document.getElementById("excel-file-input");
+function parseCsvToObjects(csvText) {
+  const clean = String(csvText || "").replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
 
-  if (!dropzone || !fileInput) return;
-
-  dropzone.addEventListener("click", () => fileInput.click());
-
-  fileInput.addEventListener("change", (e) => {
-    if (e.target.files && e.target.files[0]) {
-      processUploadedExcel(e.target.files[0]);
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(field.trim());
+      field = "";
+    } else if (ch === "\n") {
+      row.push(field.trim());
+      if (row.some(c => c !== "")) rows.push(row);
+      row = [];
+      field = "";
+    } else if (ch !== "\r") {
+      field += ch;
     }
-  });
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    if (row.some(c => c !== "")) rows.push(row);
+  }
+  if (rows.length < 2) return [];
 
-  dropzone.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    dropzone.classList.add("dragover");
-  });
-
-  dropzone.addEventListener("dragleave", () => {
-    dropzone.classList.remove("dragover");
-  });
-
-  dropzone.addEventListener("drop", (e) => {
-    e.preventDefault();
-    dropzone.classList.remove("dragover");
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      processUploadedExcel(e.dataTransfer.files[0]);
-    }
+  const headers = rows[0].map((h, idx) => h || `col_${idx}`);
+  return rows.slice(1).map(cols => {
+    const obj = {};
+    headers.forEach((h, idx) => {
+      obj[h] = cols[idx] !== undefined ? cols[idx] : "";
+    });
+    return obj;
   });
 }
 
-// ============================================================================
-// QUẢN LÝ TRẠNG THÁI NGUỒN DỮ LIỆU DỊCH TỄ TÙY CHỈNH (INDEXEDDB & GOOGLE SHEETS)
-// ============================================================================
 function updateUploadStatusBanner() {
   const statusEl = document.getElementById("data-source-status");
   const btnReset = document.getElementById("btn-reset-default-data");
@@ -4573,41 +5016,43 @@ function updateUploadStatusBanner() {
 
   const count = (state.rawCases || []).length.toLocaleString("vi-VN");
   if (state.isCustomExcelLoaded) {
-    const isGSheet = state.customMeta && state.customMeta.source === "gsheet";
-    const icon = isGSheet ? "fa-table" : "fa-file-excel";
-    const color = isGSheet ? "#0284c7" : "#10b981";
-    const title = isGSheet ? "Google Sheets Trực Tuyến" : "File Excel tùy chỉnh";
-    statusEl.innerHTML = `<span style="color:#34d399; font-weight:600;"><i class="fa-solid ${icon}" style="color:${color}; margin-right:0.35rem;"></i>Đang dùng: ${title} (${count} ca bệnh)</span>`;
+    statusEl.innerHTML = `<span class="trend-emerald" style="font-weight:600;"><i class="fa-solid fa-table" style="color:#0284c7; margin-right:0.35rem;"></i>Đang dùng: Google Sheets Trực Tuyến (${count} ca bệnh)</span>`;
     if (btnReset) btnReset.style.display = "inline-flex";
   } else {
-    statusEl.innerHTML = `<span style="color:#94a3b8;"><i class="fa-solid fa-database" style="color:var(--accent-cyan); margin-right:0.35rem;"></i>Đang dùng: Bộ dữ liệu gốc hệ thống (${count} ca bệnh)</span>`;
+    statusEl.innerHTML = `<span style="color:#94a3b8;"><i class="fa-solid fa-database" style="color:var(--accent-cyan); margin-right:0.35rem;"></i>Đang dùng: Dữ liệu CDC Đà Nẵng đồng bộ Google Sheets</span>`;
     if (btnReset) btnReset.style.display = "none";
   }
 }
 window.updateUploadStatusBanner = updateUploadStatusBanner;
 
-// Chuyển đổi tab trong modal nạp dữ liệu
-function switchUploadTab(tab) {
-  const tabExcel = document.getElementById("upload-tab-excel");
-  const tabGSheet = document.getElementById("upload-tab-gsheet");
-  const btnExcel = document.getElementById("tab-btn-excel");
-  const btnGSheet = document.getElementById("tab-btn-gsheet");
+window.syncMacroAndOdnNow = async function() {
   const msgEl = document.getElementById("excel-upload-msg");
-  if (msgEl) msgEl.style.display = "none";
-
-  if (tab === "gsheet") {
-    if (tabExcel) tabExcel.style.display = "none";
-    if (tabGSheet) tabGSheet.style.display = "block";
-    if (btnExcel) btnExcel.classList.remove("active");
-    if (btnGSheet) btnGSheet.classList.add("active");
-  } else {
-    if (tabExcel) tabExcel.style.display = "block";
-    if (tabGSheet) tabGSheet.style.display = "none";
-    if (btnExcel) btnExcel.classList.add("active");
-    if (btnGSheet) btnGSheet.classList.remove("active");
+  if (msgEl) {
+    msgEl.style.display = "block";
+    msgEl.style.background = "rgba(14, 165, 233, 0.2)";
+    msgEl.style.border = "1px solid #0ea5e9";
+    msgEl.style.color = "#7dd3fc";
+    msgEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang kéo báo cáo 94 Xã/Phường &amp; ODN SXH từ Google Sheets...`;
   }
-}
-window.switchUploadTab = switchUploadTab;
+  try {
+    if (window.cdcMacroService && typeof window.cdcMacroService.syncLive === "function") {
+      await window.cdcMacroService.syncLive(false);
+    }
+    if (msgEl) {
+      msgEl.style.background = "rgba(16, 185, 129, 0.2)";
+      msgEl.style.border = "1px solid #10b981";
+      msgEl.style.color = "#6ee7b7";
+      msgEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> Đã cập nhật thành công số liệu Google Sheets mới nhất!`;
+    }
+  } catch (err) {
+    if (msgEl) {
+      msgEl.style.background = "rgba(239, 68, 68, 0.2)";
+      msgEl.style.border = "1px solid #ef4444";
+      msgEl.style.color = "#fca5a5";
+      msgEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Lỗi đồng bộ Google Sheets: ${err.message}`;
+    }
+  }
+};
 
 // Nạp giá trị lưu trữ của Google Sheets vào form modal
 function initGSheetFormValues() {
@@ -4736,72 +5181,8 @@ async function applyNewDataset(newCases, meta = {}) {
   }
 }
 
-// Xử lý nạp file Excel từ máy tính
-function processUploadedExcel(file) {
-  if (typeof XLSX === "undefined") {
-    alert("Thư viện SheetJS chưa được tải.");
-    return;
-  }
-
-  const msgEl = document.getElementById("excel-upload-msg");
-  if (msgEl) {
-    msgEl.style.display = "block";
-    msgEl.style.background = "rgba(14, 165, 233, 0.2)";
-    msgEl.style.border = "1px solid #0ea5e9";
-    msgEl.style.color = "#7dd3fc";
-    msgEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang đọc và phân tích file <b>${file.name}</b>...`;
-  }
-
-  const reader = new FileReader();
-  reader.onload = async function(e) {
-    try {
-      const data = new Uint8Array(e.target.result);
-      const workbook = XLSX.read(data, { type: "array", cellDates: true });
-      const sheetName = workbook.SheetNames[0];
-      const sheet = workbook.Sheets[sheetName];
-      const jsonData = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-
-      if (!jsonData || jsonData.length === 0) {
-        throw new Error("File Excel không có dữ liệu hoặc không đọc được các hàng.");
-      }
-
-      const newCases = normalizeCaseRows(jsonData);
-
-      await applyNewDataset(newCases, {
-        source: "excel",
-        fileName: file.name,
-        uploadedAt: new Date().toISOString()
-      });
-
-      if (msgEl) {
-        msgEl.style.display = "block";
-        msgEl.style.background = "rgba(16, 185, 129, 0.2)";
-        msgEl.style.border = "1px solid #10b981";
-        msgEl.style.color = "#6ee7b7";
-        msgEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> Đã nạp thành công <b>${newCases.length.toLocaleString("vi-VN")}</b> ca bệnh từ file Excel! Đã lưu an toàn vào IndexedDB.`;
-      }
-    } catch (err) {
-      console.error("Lỗi khi xử lý file Excel:", err);
-      if (msgEl) {
-        msgEl.style.display = "block";
-        msgEl.style.background = "rgba(239, 68, 68, 0.2)";
-        msgEl.style.border = "1px solid #ef4444";
-        msgEl.style.color = "#fca5a5";
-        msgEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Lỗi khi xử lý file Excel: ${err.message}`;
-      }
-      alert("Lỗi khi đọc file Excel: " + err.message);
-    }
-  };
-  reader.readAsArrayBuffer(file);
-}
-
-// Đồng bộ trực tuyến từ liên kết Google Sheets
+// Đồng bộ trực tuyến từ liên kết Google Sheets (thuần CSV, không qua Excel/SheetJS)
 async function syncFromGoogleSheets(url, isAuto = false) {
-  if (typeof XLSX === "undefined") {
-    if (!isAuto) alert("Thư viện SheetJS chưa được tải.");
-    return;
-  }
-
   const msgEl = document.getElementById("excel-upload-msg");
   if (msgEl && !isAuto) {
     msgEl.style.display = "block";
@@ -4814,13 +5195,11 @@ async function syncFromGoogleSheets(url, isAuto = false) {
   try {
     let csvFetchUrl = "";
 
-    // 1. Kiểm tra dạng Publish to web (/pubhtml hoặc /pub)
     if (url.includes("/pubhtml")) {
       csvFetchUrl = url.replace("/pubhtml", "/pub?output=csv");
     } else if (url.includes("/pub?")) {
       csvFetchUrl = url.includes("output=csv") ? url : `${url}&output=csv`;
     } else {
-      // 2. Trích xuất Sheet ID & GID từ link chia sẻ thông thường
       const idMatch = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
       if (!idMatch || !idMatch[1]) {
         throw new Error("Không nhận diện được ID bảng tính từ đường dẫn Google Sheets đã nhập.");
@@ -4828,12 +5207,9 @@ async function syncFromGoogleSheets(url, isAuto = false) {
       const sheetId = idMatch[1];
       const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
       const gid = gidMatch ? gidMatch[1] : "0";
-
-      // Sử dụng endpoint gviz tqx=out:csv (chuẩn Google Sheets client-side CSV)
       csvFetchUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}`;
     }
 
-    console.log("Đang nạp Google Sheets từ:", csvFetchUrl);
     const resp = await fetch(csvFetchUrl);
     if (!resp.ok) {
       throw new Error(`Máy chủ Google phản hồi mã lỗi ${resp.status} (${resp.statusText}). Vui lòng kiểm tra quyền chia sẻ công khai.`);
@@ -4845,16 +5221,12 @@ async function syncFromGoogleSheets(url, isAuto = false) {
     }
 
     if (csvText.includes("<!DOCTYPE html") || csvText.includes("<html")) {
-      throw new Error("Không thể tải file CSV. Vui lòng đảm bảo bảng tính được chia sẻ ở chế độ: 'Bất kỳ ai có đường liên kết đều xem được'.");
+      throw new Error("Không thể tải dữ liệu Google Sheets. Vui lòng đảm bảo chia sẻ ở chế độ 'Bất kỳ ai có liên kết đều xem được'.");
     }
 
-    const workbook = XLSX.read(csvText, { type: "string", cellDates: true });
-    const sheetName = workbook.SheetNames[0];
-    const sheet = workbook.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-
+    const jsonData = parseCsvToObjects(csvText);
     if (!jsonData || jsonData.length === 0) {
-      throw new Error("Không tìm thấy dòng dữ liệu nào trong sheet Google Sheets.");
+      throw new Error("Không tìm thấy dòng dữ liệu nào trong Google Sheets.");
     }
 
     const newCases = normalizeCaseRows(jsonData);
@@ -5044,14 +5416,6 @@ window.exportDataEpidemiologyJs = function() {
   alert(`Đã xuất thành công file data_epidemiology.js (${cases.length.toLocaleString('vi-VN')} ca bệnh).\n\nBạn có thể copy/ghi đè file này vào thư mục dự án và commit lên GitHub để áp dụng vĩnh viễn cho tất cả mọi người dùng trên host!`);
 };
 
-// ============================================================================
-// XUẤT BÁO CÁO (PRINT / EXPORT REPORT)
-// ============================================================================
-function printReport() {
-  window.print();
-}
-
-// ============================================================================
 // ĐỒNG BỘ BẢN ĐỒ VỚI HỆ THỐNG PHÂN QUYỀN TRẠM Y TẾ
 // ============================================================================
 

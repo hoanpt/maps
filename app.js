@@ -545,12 +545,12 @@ async function loadData() {
 // KHỞI TẠO BẢN ĐỒ LEAFLET
 // ============================================================================
 function initMap() {
-  // Tọa độ trung tâm Đà Nẵng
-  const DANANG_CENTER = [16.0544, 108.2022];
+  // Tọa độ trung tâm toàn TP Đà Nẵng (mở rộng) hiển thị trọn vẹn 94 Xã/Phường
+  const DANANG_CENTER = [15.86, 108.08];
   
   map = L.map("map", {
     center: DANANG_CENTER,
-    zoom: 12,
+    zoom: 10,
     minZoom: 9,
     maxZoom: 18,
     zoomControl: false
@@ -649,6 +649,7 @@ function renderDistrictsLayer() {
   if (!state.districtsGeo) return;
 
   L.geoJSON(state.districtsGeo, {
+    interactive: !window.DANANG_WARDS_GEO,
     style: {
       color: "#06b6d4",
       weight: 1.5,
@@ -4243,7 +4244,7 @@ window.focusWardOnHomeGis = function(wardName, shouldScroll = false) {
   if (!map) return;
 
   if (target === "ALL") {
-    map.flyTo([16.0, 108.18], 10, { duration: 0.9 });
+    map.flyTo([15.86, 108.08], 10, { duration: 0.9 });
   } else {
     let flewToPoly = false;
     if (layerGroups.wardPolygons) {
@@ -4647,6 +4648,11 @@ function renderWardPolygonsLayer() {
   wardGeoLayer.addTo(layerGroups.wardPolygons);
   if (typeof wardGeoLayer.bringToBack === "function") {
     wardGeoLayer.bringToBack();
+  }
+  if (layerGroups.districts) {
+    layerGroups.districts.eachLayer(l => {
+      if (typeof l.bringToBack === "function") l.bringToBack();
+    });
   }
 }
 

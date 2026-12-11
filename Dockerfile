@@ -22,6 +22,7 @@ COPY auth.js /usr/share/nginx/html/
 COPY app.js /usr/share/nginx/html/
 COPY tv-dashboard.js /usr/share/nginx/html/
 COPY danang_districts.js /usr/share/nginx/html/
+COPY danang_wards_geo.js /usr/share/nginx/html/
 COPY danang_facilities.js /usr/share/nginx/html/
 COPY danang_facilities.json /usr/share/nginx/html/
 COPY data_epidemiology.js /usr/share/nginx/html/

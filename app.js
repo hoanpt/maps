@@ -37,8 +37,23 @@ const state = {
   guestCharts: {
     trend: null,
     disease: null,
-    districts: null
+    districts: null,
+    sxhdHeavy: null,
+    labSxh: null
   },
+  activeGuestSection: "sec-overview",
+  infectiousWeek: 50,
+  heavyChartMode: "month",
+  labChartMode: "mac",
+  expandedLists: {
+    hotspotsAreas: false,
+    priority20: false,
+    campaign2w: false,
+    districtsRisk: false,
+    districtsTable: false,
+    homeGisList: false
+  },
+  homeGisFullscreen: false,
   guestDistrictFilter: "all",
   guestRegionStats: [],
   priorityWeek: 50,
@@ -236,6 +251,21 @@ function updateChartsTheme(theme) {
       }
       c.update("none");
     }
+    ["sxhdHeavy", "labSxh"].forEach(k => {
+      const c = state.guestCharts[k];
+      if (!c) return;
+      if (c.options.scales && c.options.scales.x) {
+        c.options.scales.x.ticks.color = tickColor;
+      }
+      if (c.options.scales && c.options.scales.y) {
+        c.options.scales.y.ticks.color = tickColor;
+        c.options.scales.y.grid.color = gridColor;
+      }
+      if (c.options.plugins && c.options.plugins.legend && c.options.plugins.legend.labels) {
+        c.options.plugins.legend.labels.color = legendColor;
+      }
+      c.update("none");
+    });
   }
 
   // Sidebar Charts
@@ -309,6 +339,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     // 4. Khởi tạo các biểu đồ Chart.js (Sidebar & Guest Dashboard)
     initCharts();
     initGuestCharts();
+    initClinicalReportsCharts();
+    initInfectiousWeekSelector();
     updateChartsTheme(document.documentElement.getAttribute("data-theme") || "dark");
   } catch (err) {
     console.warn("Lỗi khởi tạo biểu đồ:", err);
@@ -319,6 +351,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     applyOdnFilters();
     applyFilters();
     updateGuestDashboard();
+    setGuestSection(state.activeGuestSection || "sec-overview");
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && state.homeGisFullscreen) {
+        toggleHomeGisFullscreen(false);
+      }
+    });
     
     // 6. Đồng bộ ngầm dữ liệu Google Sheet 2026 của CDC Đà Nẵng (nếu có mạng)
     if (window.cdcMacroService) {
@@ -1656,8 +1694,10 @@ const cdcMacroService = {
         updatedAny = true;
       }
 
-      // Đồng bộ song song sheet ODN SXH cho bản đồ ổ dịch nhỏ
+      // Đồng bộ song song sheet ODN SXH & 3 nguồn báo cáo mở rộng (9 bệnh, SXHD nặng, Xét nghiệm)
       syncOdnFromGoogleSheet(false).catch(() => {});
+      const reportsUpdated = await syncReportsFromGoogleSheets().catch(() => false);
+      if (reportsUpdated) updatedAny = true;
 
       if (updatedAny) {
         const prevSnap = this.lastPollSnapshot || this.getRealtimeSnapshot();
@@ -2231,10 +2271,13 @@ function initGuestCharts() {
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
+        layout: {
+          padding: { top: 14, right: 12, left: 4, bottom: 2 }
+        },
         plugins: {
           legend: {
             position: "bottom",
-            labels: { color: "#cbd5e1", boxWidth: 12, padding: 8, font: { size: 11 } }
+            labels: { color: "#cbd5e1", boxWidth: 12, padding: 10, font: { size: 11 } }
           },
           tooltip: {
             callbacks: {
@@ -2247,11 +2290,12 @@ function initGuestCharts() {
         },
         scales: {
           x: {
-            ticks: { color: "#94a3b8", font: { size: 11, weight: "600" } },
+            ticks: { color: "#94a3b8", font: { size: 10, weight: "600" }, autoSkip: false, maxRotation: 35, minRotation: 0 },
             grid: { display: false }
           },
           y: {
             beginAtZero: true,
+            grace: "12%",
             ticks: { color: "#94a3b8", font: { size: 10 } },
             grid: { color: "rgba(51, 65, 85, 0.35)" }
           }
@@ -2885,6 +2929,7 @@ function initPriorityWeekSelector() {
     select.appendChild(opt);
   }
   state.priorityWeek = targetWk;
+  select.value = String(targetWk);
   updatePriorityLatestButtonState();
 }
 
@@ -2986,6 +3031,8 @@ function renderPriorityWardsTable() {
   if (!tbody || !macro) return;
 
   const wk = state.priorityWeek || getLatestPriorityWeek();
+  const wkSel = document.getElementById("priority-week-select");
+  if (wkSel && wkSel.options.length === 0) initPriorityWeekSelector();
   updatePriorityLatestButtonState();
   const ranges = macro.weekRanges || [];
   const rg = ranges.find(r => r.num === wk);
@@ -3006,7 +3053,10 @@ function renderPriorityWardsTable() {
     return a.highRiskOrder - b.highRiskOrder || b.odn4w - a.odn4w || b.sum4w - a.sum4w;
   });
 
-  tbody.innerHTML = top20.map((item, idx) => {
+  const showAll20 = Boolean(state.expandedLists?.priority20);
+  const visibleTop20 = showAll20 ? top20 : top20.slice(0, 6);
+
+  tbody.innerHTML = visibleTop20.map((item, idx) => {
     const safeWard = item.ward.replace(/'/g, "\\'");
     const rankStyle = idx < 3
       ? "background:rgba(239,68,68,0.22); color:#f87171; border:1px solid rgba(239,68,68,0.5);"
@@ -3038,6 +3088,7 @@ function renderPriorityWardsTable() {
     `;
   }).join("");
 
+  renderListExpandBar("priority-expand-bar", "priority20", visibleTop20.length, top20.length, "xã/phường trọng điểm");
   renderCampaignMucVI(allMetrics);
 }
 
@@ -3052,6 +3103,8 @@ function renderCampaignMucVI(precomputedMetrics) {
   if (!box2) return;
 
   const wk = state.priorityWeek || getLatestPriorityWeek();
+  const wkSel = document.getElementById("priority-week-select");
+  if (wkSel && wkSel.options.length === 0) initPriorityWeekSelector();
   updatePriorityLatestButtonState();
   if (wkBadge) wkBadge.innerText = `Tuần ${wk}`;
 
@@ -3066,8 +3119,10 @@ function renderCampaignMucVI(precomputedMetrics) {
 
   const liveMap = state.campaignLiveMap || {};
   const maxCum = allGroup2.length > 0 ? Math.max(...allGroup2.map(m => m.cum || 0), 1) : 1;
+  const showAllCamp = Boolean(query || state.expandedLists?.campaign2w);
+  const visibleF2 = showAllCamp ? f2 : f2.slice(0, 6);
 
-  box2.innerHTML = f2.length > 0 ? f2.map(item => {
+  box2.innerHTML = visibleF2.length > 0 ? visibleF2.map(item => {
     const live = liveMap[item.ward.toLowerCase()];
     const liveBadge = live ? ` • Đã ra quân: <b>${live.cum || 0}</b> đợt` : "";
 
@@ -3103,6 +3158,8 @@ function renderCampaignMucVI(precomputedMetrics) {
       </div>
     `;
   }).join("") : '<div style="grid-column:1/-1; font-size:0.75rem; color:var(--text-muted); padding:0.75rem;">Không có địa phương phù hợp từ khóa.</div>';
+
+  renderListExpandBar("campaign-expand-bar", "campaign2w", visibleF2.length, f2.length, "xã/phường ra quân 02 tuần/lần", Boolean(query));
 }
 window.renderCampaignMucVI = renderCampaignMucVI;
 
@@ -3273,6 +3330,11 @@ function updateGuestDashboard() {
 
     // Cập nhật Địa bàn trọng điểm theo tuần & Mục VI
     renderPriorityWardsTable();
+
+    // Cập nhật Bảng 9 bệnh (Mục 1), Biểu đồ SXHD nặng (Mục 2) & Xét nghiệm SXH (Mục 3)
+    renderInfectiousWeeklySection();
+    renderSevereSxhdSection();
+    renderLabSxhSection();
 
     // Cập nhật 15 Khu vực theo dữ liệu 94 Xã/Phường
     updateGuestDistrictsAnalysisFromMacro(macro);
@@ -3561,9 +3623,12 @@ function renderExecutiveHotspots() {
     `;
   }
 
-  const topAreas = res.areas.slice(0, 9);
+  const allHotAreas = res.areas.slice(0, 18);
+  const showAllHot = Boolean(state.expandedLists?.hotspotsAreas);
+  const topAreas = showAllHot ? allHotAreas : allHotAreas.slice(0, 6);
   if (topAreas.length === 0) {
     gridEl.innerHTML = `<div style="grid-column:1/-1; padding:0.75rem; color:var(--text-muted); font-size:0.8rem;">Không ghi nhận điểm nóng mới trong khung thời gian đã chọn.</div>`;
+    renderListExpandBar("executive-hotspot-expand-bar", "hotspotsAreas", 0, 0, "khu vực điểm nóng");
     return;
   }
 
@@ -3599,6 +3664,8 @@ function renderExecutiveHotspots() {
       </div>
     `;
   }).join("");
+
+  renderListExpandBar("executive-hotspot-expand-bar", "hotspotsAreas", topAreas.length, allHotAreas.length, "khu vực điểm nóng");
 }
 
 window.openExecutiveHotspotDetail = function(wardName) {
@@ -3993,9 +4060,11 @@ function renderGuestRiskTiles(stats) {
   if (!container) return;
 
   const maxCases = stats.length > 0 ? Math.max(...stats.map(s => s.total)) : 1;
+  const showAllRisk = Boolean(state.expandedLists?.districtsRisk);
+  const visibleStats = showAllRisk ? stats : stats.slice(0, 6);
 
   let html = "";
-  stats.forEach(st => {
+  visibleStats.forEach(st => {
     let riskClass = "risk-safe";
     let badgeClass = "badge-safe";
     let badgeText = "Kiểm soát tốt";
@@ -4045,6 +4114,7 @@ function renderGuestRiskTiles(stats) {
   });
 
   container.innerHTML = html;
+  renderListExpandBar("risk-grid-expand-bar", "districtsRisk", visibleStats.length, stats.length, "khu vực");
 }
 
 function renderGuestDistrictTable(stats, total) {
@@ -4057,14 +4127,19 @@ function renderGuestDistrictTable(stats, total) {
   let totalOther = 0;
   let totalFiltered = 0;
 
-  let html = "";
   stats.forEach(st => {
     totalSxh += st.sxh;
     totalTcm += st.tcm;
     totalCum += st.cum;
     totalOther += st.other;
     totalFiltered += st.total;
+  });
 
+  const showAllTbl = Boolean(state.expandedLists?.districtsTable);
+  const visibleStats = showAllTbl ? stats : stats.slice(0, 6);
+
+  let html = "";
+  visibleStats.forEach(st => {
     const pct = total > 0 ? ((st.total / total) * 100).toFixed(1) : "0.0";
     let badgeClass = "badge-safe";
     let badgeText = "Kiểm soát tốt";
@@ -4140,6 +4215,7 @@ function renderGuestDistrictTable(stats, total) {
   }
 
   tbody.innerHTML = html;
+  renderListExpandBar("districts-table-expand-bar", "districtsTable", visibleStats.length, stats.length, "địa bàn");
 }
 
 // ============================================================================
@@ -4162,11 +4238,25 @@ function mountGisMapContainer(targetMode) {
     if (mapEl.parentElement !== homeSlot) homeSlot.appendChild(mapEl);
     if (layerControl && layerControl.parentElement !== homeSlot) homeSlot.appendChild(layerControl);
     if (mapLegend && mapLegend.parentElement !== homeSlot) homeSlot.appendChild(mapLegend);
+    let fsFloat = document.getElementById("btn-home-gis-fullscreen");
+    if (!fsFloat) {
+      fsFloat = document.createElement("button");
+      fsFloat.type = "button";
+      fsFloat.id = "btn-home-gis-fullscreen";
+      fsFloat.className = "home-map-fs-float";
+      fsFloat.title = "Mở rộng Bản đồ GIS toàn màn hình";
+      fsFloat.onclick = () => toggleHomeGisFullscreen();
+      fsFloat.innerHTML = `<i class="fa-solid fa-expand"></i> <span>Toàn màn hình</span>`;
+    }
+    if (fsFloat.parentElement !== homeSlot) homeSlot.appendChild(fsFloat);
+    fsFloat.style.display = "inline-flex";
     mapEl.style.display = "block";
     if (layerControl) layerControl.style.display = "block";
     if (mapLegend) mapLegend.style.display = "block";
     if (timeDock) timeDock.style.display = "none";
   } else if (fullContainer) {
+    const fsFloat = document.getElementById("btn-home-gis-fullscreen");
+    if (fsFloat) fsFloat.style.display = "none";
     if (mapEl.parentElement !== fullContainer) fullContainer.appendChild(mapEl);
     if (layerControl && layerControl.parentElement !== fullContainer) fullContainer.appendChild(layerControl);
     if (mapLegend && mapLegend.parentElement !== fullContainer) fullContainer.appendChild(mapLegend);
@@ -4192,10 +4282,13 @@ window.scrollToHomeGis = function() {
   if (isAuth && guestView && guestView.style.display === "none") {
     switchMainView("dashboard");
   }
+  if (state.activeGuestSection !== "all" && state.activeGuestSection !== "sec-gis") {
+    setGuestSection("sec-gis");
+  }
   const sec = document.getElementById("home-gis-section");
   if (sec) {
     sec.scrollIntoView({ behavior: "smooth", block: "start" });
-    setTimeout(() => map && map.invalidateSize(), 350);
+    setTimeout(() => map && map.invalidateSize(), 200);
   }
 };
 
@@ -4234,6 +4327,9 @@ window.focusWardOnHomeGis = function(wardName, shouldScroll = false) {
   }
 
   if (shouldScroll) {
+    if (state.activeGuestSection !== "all" && state.activeGuestSection !== "sec-gis") {
+      setGuestSection("sec-gis");
+    }
     const sec = document.getElementById("home-gis-section");
     if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -4525,9 +4621,12 @@ function renderHomeGisWardList() {
   }
 
   const ov = state.homeGisOverlay || "campaign";
-  listEl.innerHTML = metrics.length === 0
+  const showAllWardRows = Boolean(query || state.expandedLists?.homeGisList);
+  const visibleMetrics = showAllWardRows ? metrics : metrics.slice(0, 8);
+
+  listEl.innerHTML = visibleMetrics.length === 0
     ? `<div style="font-size:0.74rem; color:var(--text-muted); padding:0.5rem;">Không tìm thấy địa bàn phù hợp.</div>`
-    : metrics.map(m => {
+    : visibleMetrics.map(m => {
         const safeWard = m.ward.replace(/'/g, "\\'");
         const active = state.homeGisSelectedWard === m.ward ? "active" : "";
         const cat = getWardPolygonCategory(m);
@@ -4553,6 +4652,8 @@ function renderHomeGisWardList() {
             <div class="hg-wr-val">${metricHtml}</div>
           </button>`;
       }).join("");
+
+  renderListExpandBar("home-gis-ward-expand-bar", "homeGisList", visibleMetrics.length, metrics.length, "xã/phường", Boolean(query));
 }
 window.renderHomeGisWardList = renderHomeGisWardList;
 
@@ -5686,3 +5787,670 @@ window.addEventListener('auth:change', (e) => {
   applyOdnFilters();
   applyFilters();
 });
+
+// ============================================================================
+// V4.7 MENU DỌC BÊN CẠNH, THU GỌN DANH SÁCH, MAP FULLSCREEN & 3 MỤC BÁO CÁO
+// ============================================================================
+function resizeVisibleGuestCharts() {
+  if (!state.guestCharts) return;
+  Object.values(state.guestCharts).forEach(ch => {
+    if (ch && typeof ch.resize === "function") {
+      try { ch.resize(); } catch (_) {}
+    }
+  });
+}
+
+window.setGuestSection = function(secKey) {
+  const next = secKey || "sec-overview";
+  state.activeGuestSection = next;
+
+  document.querySelectorAll("#guest-side-nav .gsn-item").forEach(btn => {
+    btn.classList.toggle("active", next !== "all" && btn.dataset.sec === next);
+  });
+  const allBtn = document.getElementById("btn-guest-view-all");
+  if (allBtn) allBtn.classList.toggle("active", next === "all");
+
+  document.querySelectorAll(".guest-section-block").forEach(blk => {
+    const isVisible = next === "all" || blk.dataset.guestSec === next;
+    blk.classList.toggle("guest-sec-hidden", !isVisible);
+  });
+
+  setTimeout(() => {
+    resizeVisibleGuestCharts();
+    if (next === "sec-gis" || next === "all") {
+      if (map) {
+        try {
+          map.invalidateSize();
+          updateEpidemiologyLayers();
+        } catch (_) {}
+      }
+    }
+  }, 55);
+};
+
+function renderListExpandBar(barId, listKey, shownCount, totalCount, unitLabel, isSearchActive = false) {
+  const bar = document.getElementById(barId);
+  if (!bar) return;
+  const isExpanded = Boolean(state.expandedLists && state.expandedLists[listKey]);
+  if (isSearchActive || (totalCount <= 6 && !isExpanded && listKey !== "homeGisList") || (totalCount <= 8 && !isExpanded && listKey === "homeGisList") || totalCount === 0) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+  bar.style.display = "flex";
+  const btnText = isExpanded
+    ? `<i class="fa-solid fa-compress"></i> Thu gọn danh sách`
+    : `<i class="fa-solid fa-expand"></i> Xem chi tiết tất cả (${totalCount})`;
+  bar.innerHTML = `
+    <span>Đang hiển thị <b>${shownCount}</b> / <b>${totalCount}</b> ${unitLabel}</span>
+    <button type="button" class="btn-list-expand" onclick="toggleListExpand('${listKey}')">${btnText}</button>
+  `;
+}
+
+window.toggleListExpand = function(listKey) {
+  if (!state.expandedLists) state.expandedLists = {};
+  state.expandedLists[listKey] = !state.expandedLists[listKey];
+  if (listKey === "hotspotsAreas") renderExecutiveHotspots();
+  else if (listKey === "priority20") renderPriorityWardsTable();
+  else if (listKey === "campaign2w") renderCampaignMucVI();
+  else if (listKey === "districtsRisk" || listKey === "districtsTable") renderGuestDistrictsView();
+  else if (listKey === "homeGisList") renderHomeGisWardList();
+};
+
+window.toggleGisControlDrawer = function(which) {
+  const el = document.getElementById(which === "legend" ? "gis-map-legend" : "gis-layer-control");
+  if (!el) return;
+  el.classList.toggle("is-collapsed");
+};
+
+window.toggleHomeGisFullscreen = function(forceState) {
+  const sec = document.getElementById("home-gis-section");
+  if (!sec) return;
+  const next = typeof forceState === "boolean" ? forceState : !sec.classList.contains("home-gis-fullscreen");
+  state.homeGisFullscreen = next;
+  sec.classList.toggle("home-gis-fullscreen", next);
+  document.body.style.overflow = next ? "hidden" : "";
+
+  const html = next
+    ? `<i class="fa-solid fa-compress"></i> <span>Thu gọn</span>`
+    : `<i class="fa-solid fa-expand"></i> <span>Toàn màn hình</span>`;
+  ["btn-home-gis-fullscreen-hdr", "btn-home-gis-fullscreen"].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.innerHTML = html;
+  });
+
+  setTimeout(() => {
+    if (map) {
+      try { map.invalidateSize(); } catch (_) {}
+    }
+  }, 90);
+};
+
+// ============================================================================
+// MỤC 1, 2, 3 BÁO CÁO TUẦN (9 BỆNH, SXHD NẶNG, XÉT NGHIỆM MAC/PL)
+// ============================================================================
+function getLatestInfectiousReportWeek() {
+  const rep = window.CDC_REPORTS_2026_DATA;
+  const macroWk = window.CDC_2026_MACRO_DATA?.currentReportWeek;
+  return macroWk || rep?.defaultReportWeek || 50;
+}
+
+function initInfectiousWeekSelector() {
+  const sel = document.getElementById("infectious-week-select");
+  if (!sel) return;
+  const rep = window.CDC_REPORTS_2026_DATA;
+  const maxWk = Math.min(52, Math.max(getLatestInfectiousReportWeek(), rep?.defaultReportWeek || 50));
+  if (!state.infectiousWeek || state.infectiousWeek > maxWk) {
+    state.infectiousWeek = getLatestInfectiousReportWeek();
+  }
+  const ranges = rep?.weekRanges || window.CDC_2026_MACRO_DATA?.weekRanges || [];
+  let html = "";
+  for (let w = maxWk; w >= 1; w--) {
+    const r = ranges.find(x => (x.week || x.num) === w);
+    const lbl = r && r.fromLabel && r.toLabel
+      ? `Tuần ${w} (${r.fromLabel}–${r.toLabel})`
+      : (r && r.from && r.to ? `Tuần ${w} (${r.from}–${r.to})` : `Tuần ${w}`);
+    html += `<option value="${w}" ${w === state.infectiousWeek ? "selected" : ""}>${lbl}</option>`;
+  }
+  sel.innerHTML = html;
+}
+
+window.setInfectiousWeek = function(wk) {
+  state.infectiousWeek = Math.max(1, Math.min(52, parseInt(wk, 10) || getLatestInfectiousReportWeek()));
+  const sel = document.getElementById("infectious-week-select");
+  if (sel) sel.value = String(state.infectiousWeek);
+  renderInfectiousWeeklySection();
+};
+
+window.stepInfectiousWeek = function(delta) {
+  const maxWk = Math.min(52, Math.max(getLatestInfectiousReportWeek(), window.CDC_REPORTS_2026_DATA?.defaultReportWeek || 50));
+  const next = Math.max(1, Math.min(maxWk, (state.infectiousWeek || maxWk) + delta));
+  window.setInfectiousWeek(next);
+};
+
+window.setInfectiousWeekLatest = function() {
+  window.setInfectiousWeek(getLatestInfectiousReportWeek());
+};
+
+function formatWeekDeltaBadge(prev, curr, isOdnTcm = false) {
+  if (prev === 0 && curr === 0) {
+    const txt = isOdnTcm ? "Không ghi nhận" : "Không thay đổi";
+    return `<span class="rep-badge rep-delta-flat">${txt}</span>`;
+  }
+  if (prev === 0 && curr > 0) {
+    return `<span class="rep-badge rep-delta-up">Tăng ${String(curr).padStart(2, "0")} ca</span>`;
+  }
+  if (curr === prev) {
+    return `<span class="rep-badge rep-delta-flat">Không thay đổi</span>`;
+  }
+  const pct = Math.round(((curr - prev) / prev) * 100);
+  if (pct > 0) {
+    return `<span class="rep-badge rep-delta-up">Tăng ${String(pct).padStart(2, "0")}%</span>`;
+  }
+  return `<span class="rep-badge rep-delta-down">Giảm ${String(Math.abs(pct)).padStart(2, "0")}%</span>`;
+}
+
+function formatYearCompareBadge(cum, base2025) {
+  if (base2025 === 0 && cum === 0) {
+    return `<span class="rep-badge rep-delta-flat">Không thay đổi</span>`;
+  }
+  if (base2025 === 0) {
+    return `<span class="rep-badge rep-delta-up">Tăng ${String(cum).padStart(2, "0")} ca</span>`;
+  }
+  if (cum === base2025) {
+    return `<span class="rep-badge rep-delta-flat">Không thay đổi</span>`;
+  }
+  if (cum > base2025) {
+    const ratio = cum / base2025;
+    if (ratio >= 1.45) {
+      return `<span class="rep-badge rep-delta-up">Tăng ${ratio.toFixed(1).replace(".", ",")} lần</span>`;
+    }
+    return `<span class="rep-badge rep-delta-up">Tăng ${(cum - base2025).toLocaleString("vi-VN")} ca</span>`;
+  }
+  return `<span class="rep-badge rep-delta-down">Giảm ${(base2025 - cum).toLocaleString("vi-VN")} ca</span>`;
+}
+
+function renderInfectiousWeeklySection() {
+  const tbody = document.getElementById("infectious-weekly-tbody");
+  const subEl = document.getElementById("infectious-week-subtitle");
+  const latestBtn = document.getElementById("btn-infectious-latest");
+  const rep = window.CDC_REPORTS_2026_DATA;
+  if (!tbody || !rep || !Array.isArray(rep.weeklyDiseases9)) return;
+
+  const latestWk = getLatestInfectiousReportWeek();
+  const wk = state.infectiousWeek || latestWk;
+  const wkIdx = Math.max(0, Math.min(51, wk - 1));
+  const ranges = rep.weekRanges || [];
+  const r = ranges.find(x => x.week === wk);
+  const dtStr = (r && r.fromLabel && r.toLabel) ? ` (${r.fromLabel} – ${r.toLabel})` : "";
+
+  if (subEl) {
+    subEl.innerHTML = `Số liệu giám sát <b>Tuần ${wk}</b>${dtStr} • Đối chiếu Tuần ${Math.max(1, wk - 1)}, Cộng dồn 2026 và Cùng kỳ năm 2025`;
+  }
+  if (latestBtn) {
+    latestBtn.classList.toggle("active", wk === latestWk);
+    latestBtn.innerText = `Mới nhất (T${latestWk})`;
+  }
+
+  tbody.innerHTML = rep.weeklyDiseases9.map(item => {
+    const arr = item.weekly2026 || [];
+    const currVal = arr[wkIdx] || 0;
+    const prevVal = wkIdx > 0 ? (arr[wkIdx - 1] || 0) : 0;
+    let cumVal = 0;
+    if (wk >= latestWk) {
+      cumVal = item.cumTotal || arr.reduce((a, b) => a + (b || 0), 0);
+    } else {
+      for (let i = 0; i <= wkIdx; i++) cumVal += (arr[i] || 0);
+    }
+    const base2025 = item.baseline2025 || 0;
+    return `
+      <tr>
+        <td>
+          <div style="font-weight:700; color:var(--text-main);">${item.label}</div>
+          <div style="font-size:0.67rem; color:var(--text-muted);">${item.sourceNote || ""}</div>
+        </td>
+        <td style="text-align:right; font-weight:600;">${prevVal.toLocaleString("vi-VN")}</td>
+        <td style="text-align:right; font-weight:800; color:var(--accent-cyan);">${currVal.toLocaleString("vi-VN")}</td>
+        <td style="text-align:center;">${formatWeekDeltaBadge(prevVal, currVal, item.key === "odn_tcm")}</td>
+        <td style="text-align:right; font-weight:800; color:var(--text-main);">${cumVal.toLocaleString("vi-VN")}</td>
+        <td style="text-align:right; font-weight:600; color:var(--text-muted);">${base2025.toLocaleString("vi-VN")}</td>
+        <td style="text-align:center;">${formatYearCompareBadge(cumVal, base2025)}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+const cdcBarValueLabelsPlugin = {
+  id: "cdcBarValueLabels",
+  afterDatasetsDraw(chart) {
+    if (!chart?.options?.plugins?.cdcBarValueLabels?.enabled) return;
+    const { ctx } = chart;
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    ctx.save();
+    ctx.font = "700 10px 'Fira Code', monospace";
+    ctx.textAlign = "center";
+    ctx.fillStyle = isLight ? "#0f172a" : "#f8fafc";
+    chart.data.datasets.forEach((ds, dsIndex) => {
+      const meta = chart.getDatasetMeta(dsIndex);
+      if (meta.hidden) return;
+      meta.data.forEach((bar, i) => {
+        const val = ds.data[i];
+        if (!val || val <= 0) return;
+        ctx.fillText(String(val), bar.x, bar.y - 5);
+      });
+    });
+    ctx.restore();
+  }
+};
+
+function initClinicalReportsCharts() {
+  if (typeof Chart === "undefined") return;
+  const heavyCanvas = document.getElementById("guest-chart-sxhd-heavy");
+  if (heavyCanvas && !state.guestCharts.sxhdHeavy) {
+    state.guestCharts.sxhdHeavy = new Chart(heavyCanvas, {
+      type: "bar",
+      plugins: [cdcBarValueLabelsPlugin],
+      data: {
+        labels: [],
+        datasets: [{
+          label: "Số ca SXHD nặng",
+          data: [],
+          backgroundColor: "rgba(239, 68, 68, 0.85)",
+          borderRadius: 5,
+          maxBarThickness: 38
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        layout: { padding: { top: 18, right: 10, left: 4, bottom: 2 } },
+        plugins: {
+          cdcBarValueLabels: { enabled: true },
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => ` Số ca SXHD nặng: ${(ctx.parsed.y || 0).toLocaleString("vi-VN")} ca`
+            }
+          }
+        },
+        scales: {
+          x: { ticks: { color: "#94a3b8", font: { size: 11, weight: "600" } }, grid: { display: false } },
+          y: { beginAtZero: true, grace: "15%", ticks: { precision: 0, color: "#94a3b8", font: { size: 10 } }, grid: { color: "rgba(51,65,85,0.35)" } }
+        }
+      }
+    });
+  }
+
+  const labCanvas = document.getElementById("guest-chart-lab-sxh");
+  if (labCanvas && !state.guestCharts.labSxh) {
+    state.guestCharts.labSxh = new Chart(labCanvas, {
+      type: "bar",
+      data: { labels: [], datasets: [] },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        layout: { padding: { top: 10, right: 10, left: 4, bottom: 2 } },
+        plugins: {
+          legend: { position: "bottom", labels: { color: "#cbd5e1", boxWidth: 12, font: { size: 11 } } },
+          tooltip: { mode: "index", intersect: false }
+        },
+        scales: {
+          x: { stacked: true, ticks: { color: "#94a3b8", font: { size: 11, weight: "600" } }, grid: { display: false } },
+          y: { stacked: true, beginAtZero: true, grace: "10%", ticks: { precision: 0, color: "#94a3b8", font: { size: 10 } }, grid: { color: "rgba(51,65,85,0.35)" } }
+        }
+      }
+    });
+  }
+}
+
+window.setHeavyChartMode = function(mode) {
+  state.heavyChartMode = mode === "week" ? "week" : "month";
+  document.getElementById("btn-heavy-month")?.classList.toggle("active", state.heavyChartMode === "month");
+  document.getElementById("btn-heavy-week")?.classList.toggle("active", state.heavyChartMode === "week");
+  renderSevereSxhdSection();
+};
+
+function renderSevereSxhdSection() {
+  const rep = window.CDC_REPORTS_2026_DATA;
+  const heavy = rep?.severeSxhd;
+  if (!heavy) return;
+
+  const badge = document.getElementById("gsn-badge-heavy");
+  if (badge) badge.innerText = String(heavy.total || 0);
+
+  const titleEl = document.getElementById("sxhd-heavy-title");
+  const mode = state.heavyChartMode || "month";
+  const unitText = mode === "week" ? "theo tuần khởi phát" : "theo tháng";
+  if (titleEl) {
+    titleEl.innerText = `Phân bố số ca SXHD nặng ${unitText} tại thành phố Đà Nẵng năm 2026 (n = ${(heavy.total || 0).toLocaleString("vi-VN")} ca nặng${heavy.deaths ? `, ${heavy.deaths} tử vong` : ""})`;
+  }
+
+  const ch = state.guestCharts?.sxhdHeavy;
+  if (!ch) return;
+
+  if (mode === "week") {
+    const arr = heavy.byWeek || [];
+    const maxWk = Math.max(50, getLatestInfectiousReportWeek());
+    const labels = [];
+    const vals = [];
+    for (let i = 0; i < maxWk; i++) {
+      labels.push(`T${i + 1}`);
+      vals.push(arr[i] || 0);
+    }
+    ch.data.labels = labels;
+    ch.data.datasets[0].data = vals;
+    ch.data.datasets[0].backgroundColor = vals.map(v => v >= 10 ? "rgba(220,38,38,0.9)" : "rgba(249,115,22,0.85)");
+  } else {
+    const arr = heavy.byMonth || [];
+    ch.data.labels = Array.from({ length: 12 }, (_, i) => `Tháng ${i + 1}`);
+    ch.data.datasets[0].data = arr;
+    ch.data.datasets[0].backgroundColor = arr.map(v => v >= 20 ? "rgba(220,38,38,0.9)" : (v >= 5 ? "rgba(249,115,22,0.85)" : "rgba(56,189,248,0.8)"));
+  }
+  ch.update();
+}
+
+window.setLabChartMode = function(mode) {
+  state.labChartMode = mode === "pl" ? "pl" : "mac";
+  document.getElementById("btn-lab-mac")?.classList.toggle("active", state.labChartMode === "mac");
+  document.getElementById("btn-lab-pl")?.classList.toggle("active", state.labChartMode === "pl");
+  renderLabSxhSection();
+};
+
+function renderLabSxhSection() {
+  const rep = window.CDC_REPORTS_2026_DATA;
+  const lab = rep?.labSxh;
+  const tbody = document.getElementById("lab-sxh-tbody");
+  if (!lab || !tbody) return;
+
+  const totalSxhCum = Math.max(1, window.CDC_2026_MACRO_DATA?.kpis?.sxh?.total2026 || 19780);
+  const mac = lab.totals?.mac || {};
+  const pl = lab.totals?.pl || {};
+  const macPct = (((mac.sent || 0) / totalSxhCum) * 100).toFixed(1).replace(".", ",");
+  const plPct = (((pl.sent || 0) / totalSxhCum) * 100).toFixed(1).replace(".", ",");
+
+  tbody.innerHTML = `
+    <tr>
+      <td style="font-weight:700; color:var(--text-main);">MAC-ELISA</td>
+      <td style="text-align:right; font-weight:800;">${(mac.sent || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:700; color:var(--accent-cyan);">${macPct}%</td>
+      <td style="text-align:right; font-weight:700; color:#f97316;">${(mac.pos || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; color:var(--text-muted);">–</td>
+      <td style="text-align:right; color:var(--text-muted);">–</td>
+      <td style="text-align:right; color:var(--text-muted);">–</td>
+      <td style="text-align:right; color:var(--text-muted);">–</td>
+      <td style="text-align:right; font-weight:600; color:#10b981;">${(mac.neg || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:600; color:#eab308;">${(mac.equiv || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:600;">${(mac.pending || 0).toLocaleString("vi-VN")}</td>
+    </tr>
+    <tr>
+      <td style="font-weight:700; color:var(--text-main);">Phân lập SXH (PL)</td>
+      <td style="text-align:right; font-weight:800;">${(pl.sent || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:700; color:var(--accent-cyan);">${plPct}%</td>
+      <td style="text-align:right; font-weight:700; color:#f97316;">${(pl.pos || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:700; color:#38bdf8;">${(pl.d1 || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:700; color:#ef4444;">${(pl.d2 || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right;">${(pl.d3 || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right;">${(pl.d4 || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right; font-weight:600; color:#10b981;">${(pl.neg || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right;">${(pl.equiv || 0).toLocaleString("vi-VN")}</td>
+      <td style="text-align:right;">${(pl.pending || 0).toLocaleString("vi-VN")}</td>
+    </tr>
+  `;
+
+  const ch = state.guestCharts?.labSxh;
+  const months = lab.months || [];
+  if (!ch || months.length === 0) return;
+
+  ch.data.labels = months.map(m => m.label);
+  if ((state.labChartMode || "mac") === "pl") {
+    ch.data.datasets = [
+      { label: "Dương tính D1", data: months.map(m => m.pl?.d1 || 0), backgroundColor: "rgba(56, 189, 248, 0.88)" },
+      { label: "Dương tính D2", data: months.map(m => m.pl?.d2 || 0), backgroundColor: "rgba(239, 68, 68, 0.88)" },
+      { label: "Dương tính D3", data: months.map(m => m.pl?.d3 || 0), backgroundColor: "rgba(168, 85, 247, 0.85)" },
+      { label: "Dương tính D4", data: months.map(m => m.pl?.d4 || 0), backgroundColor: "rgba(236, 72, 153, 0.85)" },
+      { label: "Âm tính", data: months.map(m => m.pl?.neg || 0), backgroundColor: "rgba(16, 185, 129, 0.78)" },
+      { label: "Chưa có KQ", data: months.map(m => m.pl?.pending || 0), backgroundColor: "rgba(148, 163, 184, 0.7)" }
+    ];
+  } else {
+    ch.data.datasets = [
+      { label: "Dương tính", data: months.map(m => m.mac?.pos || 0), backgroundColor: "rgba(249, 115, 22, 0.88)" },
+      { label: "Âm tính", data: months.map(m => m.mac?.neg || 0), backgroundColor: "rgba(16, 185, 129, 0.78)" },
+      { label: "Nghi ngờ", data: months.map(m => m.mac?.equiv || 0), backgroundColor: "rgba(234, 179, 8, 0.85)" },
+      { label: "Chưa có KQ", data: months.map(m => m.mac?.pending || 0), backgroundColor: "rgba(148, 163, 184, 0.7)" }
+    ];
+  }
+  ch.update();
+}
+
+function parseCsvText(text) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (c === '"') {
+        inQuotes = false;
+      } else {
+        cell += c;
+      }
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (c === "\r") {
+      if (text[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else if (c === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += c;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function parseReportDateStr(str) {
+  const s = String(str || "").trim();
+  const m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,5})/);
+  if (!m) return null;
+  const d = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  let y = parseInt(m[3], 10);
+  if (y < 100) y += 2000;
+  if (y === 206 || y === 20226) y = 2026;
+  if (y < 2024 || y > 2027 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return new Date(y, mo - 1, d);
+}
+
+function parseSheetInt(v) {
+  const s = String(v || "").trim().replace(/\./g, "").replace(/,/g, "");
+  return /^-?\d+$/.test(s) ? parseInt(s, 10) : 0;
+}
+
+async function fetchSheetCsvRows(sheetId, gid) {
+  try {
+    const r = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`);
+    if (r.ok) return parseCsvText(await r.text());
+  } catch (_) {}
+  const r2 = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}`);
+  if (!r2.ok) throw new Error("CSV fetch failed");
+  return parseCsvText(await r2.text());
+}
+
+async function syncReportsFromGoogleSheets() {
+  const rep = window.CDC_REPORTS_2026_DATA;
+  if (!rep || !rep.sources) return false;
+  const { s1Id, s2Id, s3Id, gids } = rep.sources;
+  const weekBounds = (rep.weekRanges || []).map(w => {
+    const f = w.from ? new Date(w.from + "T00:00:00") : null;
+    const t = w.to ? new Date(w.to + "T23:59:59") : null;
+    return { week: w.week, f, t };
+  });
+  const dateToWk = (dt) => {
+    if (!dt) return null;
+    const ts = dt.getTime();
+    const hit = weekBounds.find(b => b.f && b.t && ts >= b.f.getTime() && ts <= b.t.getTime());
+    return hit ? hit.week : null;
+  };
+  const sumS1Matrix = (rows) => {
+    const wk = new Array(52).fill(0);
+    rows.slice(3, 96).forEach(r => {
+      if (!r || !r[1] || !r[1].trim()) return;
+      for (let i = 0; i < 52; i++) wk[i] += parseSheetInt(r[2 + i]);
+    });
+    return wk;
+  };
+  const aggS2 = (rows, filterFn, dateColFn) => {
+    const wk = new Array(52).fill(0);
+    let total = 0;
+    rows.slice(1).forEach(r => {
+      const nm = (r[1] || "").trim();
+      if (!nm || nm.toUpperCase().startsWith("HỌ TÊN") || !filterFn(r)) return;
+      total++;
+      const w = dateToWk(dateColFn(r));
+      if (w >= 1 && w <= 52) wk[w - 1]++;
+    });
+    return { wk, total };
+  };
+  const isDn = (v) => String(v || "").toLowerCase().includes("đà nẵng");
+  const isPos = (v) => String(v || "").toLowerCase().includes("dương");
+
+  const results = await Promise.allSettled([
+    fetchSheetCsvRows(s1Id, gids.caTcm),
+    fetchSheetCsvRows(s1Id, gids.soOdnTcm),
+    fetchSheetCsvRows(s1Id, gids.caCovid),
+    fetchSheetCsvRows(s1Id, gids.table2026),
+    fetchSheetCsvRows(s2Id, gids.dsDai),
+    fetchSheetCsvRows(s2Id, gids.dsVnnb),
+    fetchSheetCsvRows(s2Id, gids.dsHoGa),
+    fetchSheetCsvRows(s2Id, gids.dsSoi),
+    fetchSheetCsvRows(s2Id, gids.dsMpox),
+    fetchSheetCsvRows(s2Id, gids.dsSxhd),
+    fetchSheetCsvRows(s3Id, gids.labSxh)
+  ]);
+
+  let changed = false;
+  const byKey = {};
+  (rep.weeklyDiseases9 || []).forEach(d => { byKey[d.key] = d; });
+
+  if (results[0].status === "fulfilled" && results[0].value.length > 20 && byKey.ca_tcm) {
+    const w = sumS1Matrix(results[0].value);
+    byKey.ca_tcm.weekly2026 = w;
+    byKey.ca_tcm.cumTotal = w.reduce((a, b) => a + b, 0);
+    changed = true;
+  }
+  if (results[1].status === "fulfilled" && results[1].value.length > 20 && byKey.odn_tcm) {
+    const w = sumS1Matrix(results[1].value);
+    byKey.odn_tcm.weekly2026 = w;
+    byKey.odn_tcm.cumTotal = w.reduce((a, b) => a + b, 0);
+    changed = true;
+  }
+  if (results[2].status === "fulfilled" && results[2].value.length > 20 && byKey.covid) {
+    const w = sumS1Matrix(results[2].value);
+    byKey.covid.weekly2026 = w;
+    byKey.covid.cumTotal = w.reduce((a, b) => a + b, 0);
+    changed = true;
+  }
+  if (results[3].status === "fulfilled") {
+    results[3].value.slice(0, 10).forEach(r => {
+      const lbl = (r[1] || "").trim().toLowerCase();
+      if (lbl === "ca tcm" && byKey.ca_tcm) byKey.ca_tcm.baseline2025 = parseSheetInt(r[6]) || byKey.ca_tcm.baseline2025;
+      if (lbl === "odn tcm" && byKey.odn_tcm) byKey.odn_tcm.baseline2025 = parseSheetInt(r[6]) || byKey.odn_tcm.baseline2025;
+    });
+  }
+  if (results[4].status === "fulfilled" && byKey.dai) {
+    const res = aggS2(results[4].value, r => isDn(r[9]) && isPos(r[31]), r => parseReportDateStr(r[30]));
+    byKey.dai.weekly2026 = res.wk; byKey.dai.cumTotal = res.total; changed = true;
+  }
+  if (results[5].status === "fulfilled" && byKey.vnnb) {
+    const res = aggS2(results[5].value, r => isDn(r[8]) && isPos(r[14]), r => parseReportDateStr(r[15]));
+    byKey.vnnb.weekly2026 = res.wk; byKey.vnnb.cumTotal = res.total; changed = true;
+  }
+  if (results[6].status === "fulfilled" && byKey.hoga) {
+    const res = aggS2(results[6].value, r => isDn(r[9]) && isPos(r[16]), r => parseReportDateStr(r[17]));
+    byKey.hoga.weekly2026 = res.wk; byKey.hoga.cumTotal = res.total; changed = true;
+  }
+  if (results[7].status === "fulfilled") {
+    const soiRows = results[7].value;
+    if (byKey.spb_nghi_soi) {
+      const rSpb = aggS2(soiRows, r => isDn(r[10]), r => parseReportDateStr(r[16]));
+      byKey.spb_nghi_soi.weekly2026 = rSpb.wk; byKey.spb_nghi_soi.cumTotal = rSpb.total;
+    }
+    if (byKey.soi) {
+      const rSoi = aggS2(soiRows, r => isDn(r[10]) && isPos(r[20]), r => parseReportDateStr(r[17]));
+      byKey.soi.weekly2026 = rSoi.wk; byKey.soi.cumTotal = rSoi.total;
+    }
+    changed = true;
+  }
+  if (results[8].status === "fulfilled" && byKey.mpox) {
+    const res = aggS2(results[8].value, r => isDn(r[9]) && isPos(r[14]), r => parseReportDateStr(r[15]));
+    byKey.mpox.weekly2026 = res.wk; byKey.mpox.cumTotal = res.total; changed = true;
+  }
+  if (results[9].status === "fulfilled") {
+    const byM = new Array(12).fill(0);
+    const byW = new Array(52).fill(0);
+    let tot = 0, deaths = 0;
+    results[9].value.slice(1).forEach(r => {
+      const nm = (r[1] || "").trim();
+      const pd = String(r[16] || "").toLowerCase();
+      if (!nm || !isDn(r[7]) || (!pd.includes("nặng") && !pd.includes("tử vong"))) return;
+      tot++;
+      if (pd.includes("tử vong")) deaths++;
+      const dt = parseReportDateStr(r[9]) || parseReportDateStr(r[8]);
+      if (dt) {
+        byM[dt.getMonth()]++;
+        const w = dateToWk(dt);
+        if (w >= 1 && w <= 52) byW[w - 1]++;
+      }
+    });
+    if (tot > 0) {
+      rep.severeSxhd = { total: tot, deaths, byMonth: byM, byWeek: byW };
+      changed = true;
+    }
+  }
+  if (results[10].status === "fulfilled") {
+    const months = [];
+    let totMac = rep.labSxh?.totals?.mac;
+    let totPl = rep.labSxh?.totals?.pl;
+    results[10].value.forEach(r => {
+      const lbl = String(r[0] || "").trim();
+      const mm = lbl.match(/^Tháng\s*(\d{1,2})$/i);
+      if (mm) {
+        const d1 = parseSheetInt(r[11]), d2 = parseSheetInt(r[12]), d3 = parseSheetInt(r[13]), d4 = parseSheetInt(r[14]);
+        months.push({
+          month: parseInt(mm[1], 10),
+          label: `Tháng ${mm[1]}`,
+          mac: { sent: parseSheetInt(r[1]), pending: parseSheetInt(r[2]), tested: parseSheetInt(r[3]), pos: parseSheetInt(r[4]), neg: parseSheetInt(r[5]), equiv: parseSheetInt(r[6]) },
+          pl: { sent: parseSheetInt(r[8]), pending: parseSheetInt(r[9]), tested: parseSheetInt(r[10]), d1, d2, d3, d4, pos: d1 + d2 + d3 + d4, neg: parseSheetInt(r[15]) }
+        });
+      } else if (lbl.toLowerCase().startsWith("tổng")) {
+        const d1 = parseSheetInt(r[11]), d2 = parseSheetInt(r[12]), d3 = parseSheetInt(r[13]), d4 = parseSheetInt(r[14]);
+        totMac = { sent: parseSheetInt(r[1]), pending: parseSheetInt(r[2]), tested: parseSheetInt(r[3]), pos: parseSheetInt(r[4]), neg: parseSheetInt(r[5]), equiv: parseSheetInt(r[6]) };
+        totPl = { sent: parseSheetInt(r[8]), pending: parseSheetInt(r[9]), tested: parseSheetInt(r[10]), d1, d2, d3, d4, pos: d1 + d2 + d3 + d4, neg: parseSheetInt(r[15]), equiv: 0 };
+      }
+    });
+    if (months.length > 0) {
+      rep.labSxh = { months, totals: { mac: totMac, pl: totPl } };
+      changed = true;
+    }
+  }
+  return changed;
+}

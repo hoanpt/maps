@@ -28,13 +28,13 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=4.7.0">
+  <link rel="stylesheet" href="styles.css?v=5.0.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
   
   <!-- Auth & Security Core -->
-  <script src="auth.js?v=3.3.0"></script>
+  <script src="auth.js?v=5.0.0"></script>
 
   <!-- Inline Critical Styles & Modal Opener (Hỗ trợ Dark & Light Mode, không xung đột giao diện) -->
   <style>
@@ -608,7 +608,67 @@
     };
   </script>
 </head>
-<body>
+<body class="auth-locked">
+
+  <!-- ======================================================================
+       WATERMARK CHỐNG CHỤP MÀN HÌNH TOÀN BỘ HỆ THỐNG (KHI ĐÃ ĐĂNG NHẬP)
+       ====================================================================== -->
+  <div id="security-watermark-overlay" style="display:none;" aria-hidden="true"></div>
+
+  <!-- ======================================================================
+       CỔNG ĐĂNG NHẬP BẮT BUỘC TỪ ĐẦU (MANDATORY AUTH GATE)
+       ====================================================================== -->
+  <div id="auth-gate-overlay" class="auth-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-gate-heading">
+    <button type="button" class="btn-header btn-theme auth-gate-theme-btn" onclick="toggleTheme()" title="Chuyển chế độ Sáng / Tối">
+      <i class="fa-solid fa-circle-half-stroke" style="color:#fbbf24;"></i>
+      <span>Sáng / Tối</span>
+    </button>
+
+    <div class="auth-gate-card">
+      <div class="auth-gate-brand">
+        <div class="auth-gate-logo">
+          <i class="fa-solid fa-shield-halved"></i>
+        </div>
+        <div>
+          <h1 id="auth-gate-heading" class="auth-gate-title">HỆ THỐNG BẢN ĐỒ DỊCH TỄ HỌC SỐ</h1>
+          <div class="auth-gate-sub">Trung Tâm Kiểm Soát Bệnh Tật TP. Đà Nẵng (CDC Đà Nẵng)</div>
+        </div>
+      </div>
+
+      <div class="auth-gate-notice">
+        <i class="fa-solid fa-lock" style="color:#38bdf8; margin-right:0.3rem;"></i>
+        <b>Yêu cầu xác thực truy cập nội bộ:</b> Vui lòng đăng nhập bằng tài khoản được cấp (<b>Admin CDC / 94 Trạm Y tế / 94 UBND xã-phường</b>) để xem báo cáo dịch tễ, biểu đồ, bản đồ GIS và màn hình TV. Mọi phiên truy cập đều được <b>gắn watermark định danh &amp; ghi nhật ký bảo mật</b>.
+      </div>
+
+      <div id="gate-error-msg" style="display:none; padding:0.55rem 0.75rem; border-radius:8px; background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; font-size:0.76rem; margin-bottom:0.8rem;"></div>
+
+      <form id="form-gate-login" onsubmit="event.preventDefault(); handleGateLoginSubmit();">
+        <div class="form-group" style="margin-bottom:0.85rem;">
+          <label class="form-label" for="gate-username"><i class="fa-solid fa-user" style="color:var(--accent-cyan); margin-right:0.35rem;"></i> Tên đăng nhập:</label>
+          <input type="text" id="gate-username" class="form-input" placeholder="Nhập tài khoản (vd: admin, tyt_..., ubnd_...)..." autocomplete="username" required>
+        </div>
+
+        <div class="form-group" style="margin-bottom:1.1rem;">
+          <label class="form-label" for="gate-password"><i class="fa-solid fa-key" style="color:var(--accent-orange); margin-right:0.35rem;"></i> Mật khẩu:</label>
+          <div class="auth-gate-pw-wrap">
+            <input type="password" id="gate-password" class="form-input" style="padding-right:2.4rem;" placeholder="Nhập mật khẩu..." autocomplete="current-password" required>
+            <button type="button" class="auth-gate-pw-toggle" onclick="toggleGatePasswordVisibility()" title="Hiện/Ẩn mật khẩu">
+              <i id="gate-pw-eye-icon" class="fa-solid fa-eye"></i>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" id="btn-gate-login-submit" class="btn-primary" style="width:100%; padding:0.7rem; font-weight:700; font-size:0.9rem; display:flex; align-items:center; justify-content:center; gap:0.5rem;">
+          <i class="fa-solid fa-right-to-bracket"></i> Đăng Nhập Hệ Thống
+        </button>
+      </form>
+
+      <div class="auth-gate-footer-sec">
+        <div><i class="fa-solid fa-fingerprint" style="color:#10b981;"></i> Mã hóa SHA-256 • Tự động khóa 5 phút nếu nhập sai 5 lần</div>
+        <div>Hỗ trợ cấp tài khoản / quên mật khẩu: <b>Tổ CNTT - CDC Đà Nẵng</b></div>
+      </div>
+    </div>
+  </div>
 
   <!-- ======================================================================
        HEADER / TOP BAR
@@ -633,13 +693,13 @@
       <!-- Nút Chế độ Giả lập (Chỉ hiển thị khi Admin đăng nhập) -->
       <button id="btn-toggle-sim" class="btn-header btn-simulate" style="display:none;" title="Bật/Tắt chế độ thêm ca bệnh giả lập trên bản đồ">
         <i class="fa-solid fa-crosshairs"></i>
-        <span>Giả Lập Ca Bệnh</span>
+        <span>Giả Lập</span>
       </button>
 
       <!-- Nút Cấu hình nguồn Google Sheets chi tiết (Chỉ hiển thị khi Admin đăng nhập) -->
       <button id="btn-open-upload" class="btn-header" style="display:none;" title="Cấu hình đồng bộ nguồn Google Sheets">
         <i class="fa-solid fa-table" style="color:#10b981;"></i>
-        <span>Nguồn GSheet</span>
+        <span>Nguồn DL</span>
       </button>
 
       <!-- Nút Cuộn nhanh xuống Bản đồ GIS ở cuối trang chủ -->
@@ -673,7 +733,7 @@
       </div>
 
       <!-- KHU VỰC TÀI KHOẢN & PHÂN QUYỀN -->
-      <div id="auth-actions" style="display:flex; align-items:center; gap:0.5rem; margin-left:0.5rem; border-left:1px solid var(--border-color); padding-left:0.75rem;">
+      <div id="auth-actions" style="display:flex; align-items:center; gap:0.32rem; margin-left:0.25rem; border-left:1px solid var(--border-color); padding-left:0.45rem;">
         <!-- Khi Chưa đăng nhập -->
         <button id="btn-open-login" class="btn-header btn-login" onclick="openLoginModal()" title="Đăng nhập để xem đầy đủ thông tin hoặc quản lý">
           <i class="fa-solid fa-right-to-bracket"></i>
@@ -681,13 +741,14 @@
         </button>
 
         <!-- Khi Đã đăng nhập -->
-        <div id="user-profile-box" class="user-profile-widget" style="display:none;">
+        <div id="user-profile-box" class="user-profile-widget" style="display:none; cursor:pointer;" onclick="openMySessionModal()" title="Xem thông tin phiên đăng nhập, mã watermark & đổi mật khẩu">
           <div id="user-avatar-badge" class="user-avatar avatar-admin">
             <i class="fa-solid fa-user-shield"></i>
           </div>
           <div class="user-details">
             <span id="user-display-name" class="user-name">Đang tải...</span>
             <span id="user-display-role" class="user-role-badge role-admin">ADMIN</span>
+            <span id="user-session-id-pill" style="font-size:0.6rem; color:var(--accent-cyan); font-family:'Fira Code', monospace; font-weight:700;"></span>
           </div>
         </div>
 
@@ -695,6 +756,12 @@
         <button id="btn-open-manage-users" class="btn-header btn-manage" onclick="openUsersModal()" style="display:none;" title="Quản lý tài khoản & phân quyền Trạm Y tế / UBND">
           <i class="fa-solid fa-users-gear"></i>
           <span>Quản Lý TK</span>
+        </button>
+
+        <!-- Nút Nhật ký Đăng nhập & Truy vết Watermark (Dành cho Admin) -->
+        <button id="btn-open-audit-logs" class="btn-header" onclick="openAuditLogsModal()" style="display:none; border-color:rgba(16,185,129,0.45); color:#34d399;" title="Xem nhật ký đăng nhập & tra cứu mã watermark chống chụp màn hình">
+          <i class="fa-solid fa-clipboard-check"></i>
+          <span>Nhật Ký</span>
         </button>
 
         <!-- Nút Đăng xuất -->
@@ -963,7 +1030,9 @@
          ==================================================================== -->
     <main class="map-container">
       <!-- BẢN ĐỒ GIS LEAFLET (CHỈ HIỂN THỊ KHI ĐÃ ĐĂNG NHẬP) -->
-      <div id="map" style="display:none;"></div>
+      <div id="map" style="display:none;">
+        <div id="gis-floating-wm-stamp" class="gis-floating-wm-stamp" style="display:none;" aria-hidden="true"></div>
+      </div>
 
       <!-- ==================================================================
            GIAO DIỆN KHÁCH: DASHBOARD TÌNH HÌNH DỊCH BỆNH TP. ĐÀ NẴNG
@@ -1062,21 +1131,29 @@
                   </div>
 
                   <div class="hero-right">
-                    <div class="hero-access-card">
+                    <div class="hero-access-card" id="hero-session-security-card">
                       <div class="access-card-head">
-                        <i class="fa-solid fa-shield-halved" style="color:var(--accent-cyan);"></i>
-                        <span>CÁN BỘ Y TẾ / UBND ĐĂNG NHẬP</span>
+                        <i class="fa-solid fa-shield-halved" style="color:#10b981;"></i>
+                        <span>PHIÊN TRUY CẬP ĐANG BẢO MẬT</span>
                       </div>
-                      <div class="access-card-text">
-                        Dành cho Trạm Y tế &amp; UBND xã/phường xem <b>Bản đồ Ổ dịch nhỏ SXH (theo tổ dân phố)</b> để xử lý kịp thời, và CDC quản trị dữ liệu ca bệnh.
+                      <div class="access-card-text" id="hero-session-card-body">
+                        Tài khoản: <b id="hero-sec-username">--</b> (<span id="hero-sec-role">--</span>)<br>
+                        Địa bàn: <b id="hero-sec-ward">--</b> • Mã Watermark: <code id="hero-sec-sid" style="color:#38bdf8; font-weight:700;">--</code><br>
+                        Đăng nhập lúc: <b id="hero-sec-login-at">--</b>
                       </div>
-                      <button class="btn-hero-login" onclick="openLoginModal()" title="Mở hộp thoại đăng nhập">
-                        <i class="fa-solid fa-right-to-bracket"></i>
-                        <span>ĐĂNG NHẬP HỆ THỐNG</span>
-                      </button>
+                      <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                        <button type="button" class="btn-hero-login" style="flex:1; padding:0.45rem 0.65rem; font-size:0.75rem;" onclick="openMySessionModal()">
+                          <i class="fa-solid fa-id-badge"></i>
+                          <span>Thông Tin Phiên</span>
+                        </button>
+                        <button type="button" id="btn-hero-audit-logs" class="btn-hero-login" style="display:none; flex:1; padding:0.45rem 0.65rem; font-size:0.75rem; background:linear-gradient(135deg,#059669,#0284c7);" onclick="openAuditLogsModal()">
+                          <i class="fa-solid fa-clipboard-check"></i>
+                          <span>Nhật Ký Log</span>
+                        </button>
+                      </div>
                       <div class="access-card-hint">
-                        <i class="fa-solid fa-lock" style="color:#94a3b8;"></i>
-                        <span>Phân quyền TYT, UBND &amp; CDC Đà Nẵng</span>
+                        <i class="fa-solid fa-fingerprint" style="color:#10b981;"></i>
+                        <span>Mọi biểu mẫu &amp; màn hình đều gắn dấu định danh người xem</span>
                       </div>
                     </div>
                   </div>
@@ -1191,6 +1268,7 @@
                     </div>
                   </div>
                 </div>
+                <div class="sec-form-stamp" data-wm-stamp="Biểu mẫu Tổng quan & 5 chỉ số KPI"></div>
               </div>
 
               <!-- ============================================================
@@ -1238,6 +1316,7 @@
                       <b>Quy ước nguồn dữ liệu 2026:</b> <i>Ca TCM / ODN TCM</i> đối chiếu cùng kỳ 2025 từ Sheet <code>Table 2026</code>; <i>COVID-19 (241), Dại (0), VNNB (1), Ho gà (4), Sốt phát ban nghi sởi (8.607), Sởi (2.707), Đậu mùa khỉ (0)</i> giữ nguyên số chuẩn 2025 trong báo cáo năm 2026. Sang năm 2027, cột cùng kỳ sẽ tự chuyển sang so sánh với số liệu năm 2026.
                     </div>
                   </div>
+                  <div class="sec-form-stamp" data-wm-stamp="Bảng 9 bệnh truyền nhiễm theo tuần"></div>
                 </div>
               </div>
 
@@ -1295,6 +1374,7 @@
                     </div>
                   </div>
                 </div>
+                <div class="sec-form-stamp" data-wm-stamp="Biểu đồ Đường cong dịch tễ & FETP"></div>
               </div>
 
               <!-- ============================================================
@@ -1375,6 +1455,7 @@
                     </div>
                   </div>
                 </div>
+                <div class="sec-form-stamp" data-wm-stamp="Biểu đồ Ca SXHD nặng & Xét nghiệm MAC/Phân lập"></div>
               </div>
 
               <!-- ============================================================
@@ -1558,6 +1639,7 @@
                     <div id="campaign-expand-bar" class="list-expand-bar"></div>
                   </div>
                 </div>
+                <div class="sec-form-stamp" data-wm-stamp="Điểm nóng Khu vực, Địa bàn trọng điểm I.3 & Mục VI"></div>
               </div>
 
               <!-- ============================================================
@@ -1634,6 +1716,7 @@
                   </div>
                   <div id="districts-table-expand-bar" class="list-expand-bar"></div>
                 </div>
+                <div class="sec-form-stamp" data-wm-stamp="So sánh 15 Địa bàn & Bảng tổng hợp 94 Xã/Phường"></div>
               </div>
 
               <!-- ============================================================
@@ -1716,6 +1799,7 @@
 
                     <div id="home-map-slot" class="home-map-slot"></div>
                   </div>
+                  <div class="sec-form-stamp" data-wm-stamp="Bản đồ GIS 94 Xã/Phường & Ổ dịch nhỏ SXH"></div>
                 </section>
               </div>
 
@@ -2317,6 +2401,70 @@
   </div>
 
   <!-- ======================================================================
+       MODAL: NHẬT KÝ ĐĂNG NHẬP & TRUY VẾT WATERMARK (ADMIN ONLY)
+       ====================================================================== -->
+  <div id="modal-audit-logs" class="modal-overlay" style="z-index:100020;">
+    <div class="modal-box" style="max-width:860px; width:96vw;">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-clipboard-check" style="color:#10b981;"></i> Nhật Ký Trạng Thái Đăng Nhập &amp; Truy Vết Watermark</h3>
+        <button class="modal-close" onclick="closeAuditLogsModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height:78vh; overflow-y:auto;">
+        <div class="audit-kpi-row" id="audit-kpi-row"></div>
+
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-bottom:0.75rem;">
+          <input type="text" id="audit-search-input" class="form-input" style="flex:1; min-width:220px; font-size:0.76rem; padding:0.42rem 0.65rem;" placeholder="🔍 Tra cứu theo Mã Phiên Watermark (SID-...), Tài khoản (admin, tyt_..., ubnd_...), Đơn vị..." oninput="renderAuditLogsTable()" />
+          <select id="audit-type-filter" class="form-select" style="width:auto; min-width:170px; font-size:0.76rem; padding:0.42rem 0.65rem;" onchange="renderAuditLogsTable()">
+            <option value="ALL">Tất cả sự kiện</option>
+            <option value="LOGIN_SUCCESS">Đăng nhập thành công</option>
+            <option value="LOGIN_FAILED">Đăng nhập thất bại / Khóa</option>
+            <option value="LOGOUT">Đăng xuất / Hết phiên</option>
+            <option value="VIEW_ACCESS">Truy cập Biểu mẫu / GIS / TV</option>
+            <option value="SECURITY_ADMIN">Đổi MK / Phân quyền / Tài khoản</option>
+          </select>
+          <button type="button" class="btn-secondary" onclick="exportAuditLogsCsv()" style="font-size:0.75rem; padding:0.42rem 0.75rem; border-color:rgba(16,185,129,0.5); color:#34d399;">
+            <i class="fa-solid fa-file-csv"></i> Xuất CSV
+          </button>
+        </div>
+
+        <div class="user-table-wrapper" style="max-height:380px; overflow-y:auto;">
+          <table class="user-table">
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Mã Phiên (Watermark)</th>
+                <th>Tài khoản &amp; Đơn vị</th>
+                <th>Sự kiện</th>
+                <th style="text-align:center;">Trạng thái</th>
+                <th>Chi tiết &amp; Thiết bị</th>
+              </tr>
+            </thead>
+            <tbody id="audit-logs-tbody"></tbody>
+          </table>
+        </div>
+
+        <div style="margin-top:0.65rem; font-size:0.71rem; color:var(--text-muted); line-height:1.45;">
+          <i class="fa-solid fa-circle-info" style="color:var(--accent-cyan);"></i>
+          Khi phát hiện ảnh chụp màn hình rò rỉ dữ liệu, nhập <b>Mã Phiên (SID-...)</b> hoặc <b>Tên tài khoản + Giờ chụp</b> hiển thị trên watermark vào ô tìm kiếm phía trên để truy vết chính xác tài khoản, đơn vị và các phân khu đã truy cập trên thiết bị này.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL: THÔNG TIN PHIÊN ĐĂNG NHẬP & WATERMARK CỦA TÔI
+       ====================================================================== -->
+  <div id="modal-my-session" class="modal-overlay" style="z-index:100015;">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-id-card-clip" style="color:var(--accent-cyan);"></i> Phiên Đăng Nhập &amp; Định Danh Bảo Mật</h3>
+        <button class="modal-close" onclick="closeMySessionModal()">&times;</button>
+      </div>
+      <div class="modal-body" id="my-session-modal-body" style="font-size:0.8rem; line-height:1.6;"></div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
        SCRIPTS: THƯ VIỆN & DỮ LIỆU
        ====================================================================== -->
   <!-- 1. Leaflet Core JS -->
@@ -2402,6 +2550,7 @@
       <div class="tv-ticker-viewport">
         <div id="tv-ticker-track" class="tv-ticker-track">Đang khởi tạo luồng dữ liệu giám sát trực tuyến CDC Đà Nẵng...</div>
       </div>
+      <div id="tv-security-watermark-pill" class="tv-wm-pill" title="Thông tin tài khoản & mã phiên định danh trên Màn Hình TV"></div>
     </footer>
   </div>
 
@@ -2509,11 +2658,11 @@
   <script src="data_epidemiology.js?v=4.7.0"></script>
   <script src="data_cdc_2026_macro.js?v=4.7.0"></script>
   <script src="data_odn_sxh.js?v=4.7.0"></script>
-  <script src="data_cdc_reports.js?v=4.7.0"></script>
+  <script src="data_cdc_reports.js?v=5.0.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=4.7.0"></script>
-  <script src="tv-dashboard.js?v=4.7.0"></script>
+  <script src="app.js?v=5.0.0"></script>
+  <script src="tv-dashboard.js?v=5.0.0"></script>
 
 </body>
 </html>

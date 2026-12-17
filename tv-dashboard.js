@@ -449,11 +449,21 @@
   }
 
   function enterTvMode(pushUrl = true) {
+    if (!window.authService || !window.authService.isAuthenticated()) {
+      window._pendingTvMode = true;
+      if (typeof updateAuthUI === "function") updateAuthUI();
+      return;
+    }
     const view = document.getElementById("tv-wallboard-view");
     if (!view) return;
     tvState.active = true;
     document.body.classList.add("tv-mode-active");
     view.style.display = "flex";
+    if (window.authService) {
+      window.authService.updateSessionHeartbeat("Màn Hình TV Realtime");
+      window.authService.recordAuditEvent("VIEW_ACCESS", { status: "ONLINE", details: "Mở chế độ Giám sát Màn Hình TV Realtime" });
+    }
+    if (window.cdcWatermark) window.cdcWatermark.sync();
 
     if (pushUrl) {
       try {
@@ -479,6 +489,11 @@
     tvState.active = false;
     document.body.classList.remove("tv-mode-active");
     view.style.display = "none";
+    if (window.authService && window.authService.isAuthenticated()) {
+      window.authService.updateSessionHeartbeat("Trang chủ");
+      window.authService.recordAuditEvent("VIEW_ACCESS", { status: "ONLINE", details: "Thoát chế độ Màn Hình TV" });
+    }
+    if (window.cdcWatermark) window.cdcWatermark.sync();
 
     stopTimers();
     destroyCharts();
@@ -712,6 +727,7 @@
     const scope = getEffectiveScope();
     renderScopeHeaderUI(scope);
     const scopedData = buildScopedSnap(snap, scope);
+    if (window.cdcWatermark) window.cdcWatermark.sync();
 
     const spike = computeSpikeState(snap, scopedData);
     const epiBadge = document.getElementById("tv-epi-week-badge");

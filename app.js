@@ -194,6 +194,9 @@ function applyTheme(theme, save = true) {
 
   // Cập nhật bản đồ Leaflet
   updateMapTheme(theme);
+
+  // Thông báo cập nhật lại watermark theo chế độ sáng / tối
+  window.dispatchEvent(new CustomEvent("theme:changed", { detail: { theme } }));
 }
 window.applyTheme = applyTheme;
 
@@ -347,11 +350,27 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   try {
-    // 5. Cập nhật hiển thị lần đầu (bao gồm Bản đồ GIS công khai trên Trang chủ)
-    applyOdnFilters();
-    applyFilters();
-    updateGuestDashboard();
-    setGuestSection(state.activeGuestSection || "sec-overview");
+    // 5. Áp dụng trạng thái đăng nhập (Bắt buộc đăng nhập từ đầu mới mở khóa dữ liệu & bản đồ)
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get("mode") === "tv" || window.location.hash === "#tv") {
+        window._pendingTvMode = true;
+      }
+    } catch (_) {}
+
+    if (typeof updateAuthUI === "function") {
+      updateAuthUI();
+    } else {
+      updateViewMode();
+    }
+
+    if (window.authService && window.authService.isAuthenticated()) {
+      applyOdnFilters();
+      applyFilters();
+      updateGuestDashboard();
+      setGuestSection(state.activeGuestSection || "sec-overview");
+    }
+
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && state.homeGisFullscreen) {
         toggleHomeGisFullscreen(false);
@@ -3421,6 +3440,7 @@ function updateGuestDashboard() {
 
     // Cập nhật Bản đồ GIS công khai cuối Trang chủ & Thông số từng Xã/Phường
     renderHomeGisSection();
+    if (window.cdcWatermark) window.cdcWatermark.sync();
     return;
   }
 
@@ -4947,19 +4967,24 @@ function updateViewMode() {
   if (!isAuth) {
     state.currentMainView = "dashboard";
     state.sidebarMapMode = "odn";
+    document.body.classList.add("auth-locked");
     if (viewToggle) viewToggle.style.display = "none";
-    if (guestView) guestView.style.display = "block";
+    if (guestView) guestView.style.display = "none";
+    if (mapEl) mapEl.style.display = "none";
     if (simBanner) simBanner.style.display = "none";
     if (btnSim) btnSim.style.display = "none";
     if (btnUpload) btnUpload.style.display = "none";
     if (sidebarToggle) sidebarToggle.style.display = "none";
     if (sidebar) sidebar.style.display = "none";
-
+    if (timeDock) timeDock.style.display = "none";
+    if (window.tvWallboard && typeof window.tvWallboard.isActive === "function" && window.tvWallboard.isActive()) {
+      window.tvWallboard.exit();
+    }
     if (layerGroups.caseMarkers) layerGroups.caseMarkers.clearLayers();
-    mountGisMapContainer("home");
-    updateGuestDashboard();
+    if (window.cdcWatermark) window.cdcWatermark.sync();
   } else {
-    // CHẾ ĐỘ ĐÃ ĐĂNG NHẬP (ADMIN, TYT HOẶC UBND): HIỆN BỘ CHUYỂN GÓC NHÌN & BẢN ĐỒ ODN SXH
+    // CHẾ ĐỘ ĐÃ ĐĂNG NHẬP (ADMIN, TYT HOẶC UBND): MỞ KHÓA TOÀN BỘ TÍNH NĂNG THEO PHÂN QUYỀN
+    document.body.classList.remove("auth-locked");
     const canViewCases = window.authService && typeof window.authService.canViewCaseDetails === "function" && window.authService.canViewCaseDetails();
     if (!canViewCases) {
       state.sidebarMapMode = "odn";
@@ -4988,7 +5013,7 @@ function updateViewMode() {
     if (c1Title) c1Title.innerText = activeMode === "odn" ? "TRẠNG THÁI XỬ LÝ ODN SXH" : "CƠ CẤU BỆNH TẬT";
     if (c2Title) c2Title.innerText = activeMode === "odn" ? "DIỄN TIẾN ODN THEO TUẦN" : "DIỄN TIẾN THEO THÁNG";
 
-    if (viewToggle) viewToggle.style.display = canViewCases ? "inline-flex" : "none";
+    if (viewToggle) viewToggle.style.display = "inline-flex";
 
     if (user && user.role === "ADMIN") {
       if (btnSim) btnSim.style.display = "flex";
@@ -4998,7 +5023,7 @@ function updateViewMode() {
       if (btnUpload) btnUpload.style.display = "none";
     }
 
-    const targetView = canViewCases ? (state.currentMainView || "dashboard") : "dashboard";
+    const targetView = state.currentMainView || "dashboard";
     switchMainView(targetView);
   }
 }
@@ -5007,13 +5032,18 @@ window.updateViewMode = updateViewMode;
 // Chuyển đổi giữa góc nhìn Bản đồ GIS và Dashboard Trang chủ khi đã đăng nhập
 function switchMainView(view) {
   const isAuth = window.authService && window.authService.isAuthenticated();
+  if (!isAuth) return;
   const canViewCases = Boolean(isAuth && window.authService.canViewCaseDetails && window.authService.canViewCaseDetails());
-  const nextView = (view === "map" && canViewCases) ? "map" : "dashboard";
+  if (!canViewCases) {
+    state.sidebarMapMode = "odn";
+  }
+  const nextView = view === "map" ? "map" : "dashboard";
   state.currentMainView = nextView;
 
   const btnMap = document.getElementById("btn-view-map");
   const btnDash = document.getElementById("btn-view-dashboard");
   const guestView = document.getElementById("guest-view");
+  const mapEl = document.getElementById("map");
   const timeDock = document.getElementById("gis-time-dock");
   const sidebar = document.getElementById("sidebar");
   const sidebarToggle = document.getElementById("sidebar-toggle");
@@ -5028,10 +5058,15 @@ function switchMainView(view) {
 
     mountGisMapContainer("home");
     updateGuestDashboard();
+    setTimeout(() => {
+      resizeVisibleGuestCharts();
+      if (map) { try { map.invalidateSize(); } catch (_) {} }
+    }, 80);
   } else {
     if (btnMap) btnMap.classList.add("active");
     if (btnDash) btnDash.classList.remove("active");
     if (guestView) guestView.style.display = "none";
+    if (mapEl) mapEl.style.display = "block";
     if (sidebar) sidebar.style.display = "";
     if (sidebarToggle) sidebarToggle.style.display = "";
     if (timeDock) timeDock.style.display = "block";
@@ -5040,13 +5075,19 @@ function switchMainView(view) {
     setTimeout(() => {
       try {
         if (map) map.invalidateSize();
-        if (state.sidebarMapMode === "cases") updateEpidemiologyLayers();
+        if (canViewCases && state.sidebarMapMode === "cases") updateEpidemiologyLayers();
         else applyOdnFilters();
       } catch (err) {
         console.warn("Lỗi refresh Leaflet map:", err);
       }
     }, 100);
   }
+  if (window.authService) {
+    const viewLbl = nextView === "map" ? "Quản Trị GIS (Bản đồ toàn màn hình)" : "Trang Chủ & GIS";
+    window.authService.updateSessionHeartbeat(viewLbl);
+    window.authService.recordAuditEvent("VIEW_ACCESS", { status: "ONLINE", details: `Chuyển chế độ xem: ${viewLbl}` });
+  }
+  if (window.cdcWatermark) window.cdcWatermark.sync();
 }
 window.switchMainView = switchMainView;
 
@@ -5857,15 +5898,28 @@ window.addEventListener('auth:change', (e) => {
     state.odnFilterStatus = "ALL";
     state.odnFilterCoord = "ALL";
     state.sidebarMapMode = "odn";
+    state.currentMainView = "dashboard";
+    if (window.tvWallboard?.isActive && window.tvWallboard.isActive()) {
+      window.tvWallboard.exit();
+    }
   } else {
     state.sidebarMapMode = "odn";
   }
   populateWardDropdown();
   populateOdnFilters();
   initTimeSliderRange();
-  flyToUserArea(user);
-  applyOdnFilters();
-  applyFilters();
+  if (user) {
+    flyToUserArea(user);
+    applyOdnFilters();
+    applyFilters();
+    updateGuestDashboard();
+    setGuestSection(state.activeGuestSection || "sec-overview");
+    if (window._pendingTvMode && window.tvWallboard?.enter) {
+      window._pendingTvMode = false;
+      setTimeout(() => window.tvWallboard.enter(), 150);
+    }
+  }
+  if (window.cdcWatermark) window.cdcWatermark.sync();
 });
 
 // ============================================================================
@@ -5894,6 +5948,23 @@ window.setGuestSection = function(secKey) {
     const isVisible = next === "all" || blk.dataset.guestSec === next;
     blk.classList.toggle("guest-sec-hidden", !isVisible);
   });
+
+  if (window.authService?.isAuthenticated()) {
+    const secNames = {
+      "sec-overview": "Tổng quan & KPI",
+      "sec-infectious": "Bảng 9 bệnh truyền nhiễm",
+      "sec-curves": "Đường cong dịch tễ & FETP",
+      "sec-clinical": "SXHD nặng & Xét nghiệm",
+      "sec-hotspots": "Điểm nóng & I.3/VI",
+      "sec-districts": "So sánh 15 Địa bàn",
+      "sec-gis": "Bản đồ GIS 94 Xã",
+      "all": "Xem toàn bộ báo cáo"
+    };
+    const secLabel = secNames[next] || next;
+    window.authService.updateSessionHeartbeat(secLabel);
+    window.authService.recordAuditEvent("VIEW_ACCESS", { status: "ONLINE", details: `Xem phân khu: ${secLabel}` });
+  }
+  if (window.cdcWatermark) window.cdcWatermark.sync();
 
   setTimeout(() => {
     resizeVisibleGuestCharts();

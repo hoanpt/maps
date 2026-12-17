@@ -8,6 +8,8 @@
 const AUTH_STORAGE_KEY = "CDC_EPIDEMIOLOGY_USERS_DB_V4";
 const AUTH_SESSION_KEY = "CDC_EPIDEMIOLOGY_SESSION_V4";
 const AUTH_ATTEMPTS_KEY = "CDC_AUTH_ATTEMPTS_V4";
+const AUTH_AUDIT_LOG_KEY = "CDC_AUTH_AUDIT_LOG_V1";
+const MAX_AUDIT_LOGS = 600;
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // Khóa 5 phút nếu nhập sai quá 5 lần
@@ -320,8 +322,24 @@ class SecureAuthService {
       if (!sessionStr) return null;
       const session = JSON.parse(sessionStr);
       if (!session || !session.expiresAt || Date.now() > session.expiresAt) {
-        this.logout();
+        if (session?.user) {
+          this.recordAuditEvent("SESSION_EXPIRED", {
+            status: "OFFLINE",
+            sessionId: session.user.sessionId || "--",
+            username: session.user.username,
+            name: session.user.name,
+            role: session.user.role,
+            ward: session.user.ward,
+            details: "Phiên hết hạn tự động sau 8 giờ"
+          });
+        }
+        this.logout(true);
         return null;
+      }
+      if (session.user && !session.user.sessionId) {
+        session.user.sessionId = this.generateSessionId();
+        session.user.loggedInAt = session.loggedInAt || Date.now();
+        localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
       }
       return session.user;
     } catch (e) {
@@ -329,9 +347,109 @@ class SecureAuthService {
     }
   }
 
+  generateSessionId() {
+    const hex = Math.floor(Math.random() * 0xffffff).toString(16).toUpperCase().padStart(6, "0");
+    return `SID-${hex}`;
+  }
+
+  getDeviceSummary() {
+    try {
+      const ua = navigator.userAgent || "";
+      let browser = "Browser";
+      if (ua.includes("Edg")) browser = "Edge";
+      else if (ua.includes("Chrome")) browser = "Chrome";
+      else if (ua.includes("Firefox")) browser = "Firefox";
+      else if (ua.includes("Safari")) browser = "Safari";
+      let os = "Device";
+      if (ua.includes("Windows")) os = "Windows";
+      else if (ua.includes("Android")) os = "Android";
+      else if (ua.includes("iPhone") || ua.includes("iPad")) os = "iOS";
+      else if (ua.includes("Mac")) os = "macOS";
+      else if (ua.includes("Linux")) os = "Linux";
+      return `${browser}/${os} • ${window.innerWidth}×${window.innerHeight}`;
+    } catch (_) {
+      return "Unknown";
+    }
+  }
+
+  formatLocalDateTime(ts = Date.now()) {
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  getAuditLogs() {
+    try {
+      const raw = localStorage.getItem(AUTH_AUDIT_LOG_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  saveAuditLogs(logs) {
+    try {
+      localStorage.setItem(AUTH_AUDIT_LOG_KEY, JSON.stringify((logs || []).slice(0, MAX_AUDIT_LOGS)));
+    } catch (_) {}
+  }
+
+  recordAuditEvent(eventType, info = {}) {
+    const now = Date.now();
+    const cur = this.currentUser || {};
+    const entry = {
+      id: `LOG-${now}-${Math.floor(Math.random() * 1000)}`,
+      ts: now,
+      localTime: this.formatLocalDateTime(now),
+      eventType,
+      status: info.status || "ONLINE",
+      sessionId: info.sessionId || cur.sessionId || "--",
+      username: info.username || cur.username || "--",
+      name: info.name || cur.name || "--",
+      role: info.role || cur.role || "--",
+      ward: info.ward || cur.ward || "--",
+      details: info.details || "",
+      device: info.device || this.getDeviceSummary()
+    };
+    const logs = this.getAuditLogs();
+    logs.unshift(entry);
+    this.saveAuditLogs(logs);
+    return entry;
+  }
+
+  updateSessionHeartbeat(viewLabel) {
+    if (!this.currentUser) return;
+    try {
+      const sessionStr = localStorage.getItem(AUTH_SESSION_KEY);
+      if (sessionStr) {
+        const sessionData = JSON.parse(sessionStr);
+        if (sessionData && sessionData.user) {
+          sessionData.lastSeenAt = Date.now();
+          if (viewLabel) sessionData.lastView = viewLabel;
+          localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(sessionData));
+        }
+      }
+    } catch (_) {}
+  }
+
+  getSessionMetadata() {
+    try {
+      const sessionStr = localStorage.getItem(AUTH_SESSION_KEY);
+      return sessionStr ? JSON.parse(sessionStr) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async login(username, password) {
     const lockout = this.checkLockout();
     if (lockout.locked) {
+      this.recordAuditEvent("LOCKOUT", {
+        status: "BLOCKED",
+        sessionId: "--",
+        username: (username || "").trim().toLowerCase() || "--",
+        details: `Bị khóa đăng nhập tạm thời (${lockout.remainingSec}s)`
+      });
       return { 
         success: false, 
         message: `Hệ thống tạm khóa do nhập sai quá nhiều lần. Thử lại sau ${lockout.remainingSec} giây!` 
@@ -345,6 +463,12 @@ class SecureAuthService {
     if (!user) {
       const attempts = this.recordFailedAttempt();
       const remaining = MAX_FAILED_ATTEMPTS - attempts;
+      this.recordAuditEvent(remaining > 0 ? "LOGIN_FAILED" : "LOCKOUT", {
+        status: remaining > 0 ? "WARNING" : "BLOCKED",
+        sessionId: "--",
+        username: trimmedUser || "(trống)",
+        details: `Tài khoản không tồn tại (Lần thử ${attempts}/${MAX_FAILED_ATTEMPTS})`
+      });
       return { 
         success: false, 
         message: remaining > 0 
@@ -357,6 +481,15 @@ class SecureAuthService {
     if (inputHash !== user.passwordHash) {
       const attempts = this.recordFailedAttempt();
       const remaining = MAX_FAILED_ATTEMPTS - attempts;
+      this.recordAuditEvent(remaining > 0 ? "LOGIN_FAILED" : "LOCKOUT", {
+        status: remaining > 0 ? "WARNING" : "BLOCKED",
+        sessionId: "--",
+        username: user.username,
+        name: user.name,
+        role: user.role,
+        ward: user.ward,
+        details: `Sai mật khẩu (Lần thử ${attempts}/${MAX_FAILED_ATTEMPTS})`
+      });
       return { 
         success: false, 
         message: remaining > 0 
@@ -367,6 +500,8 @@ class SecureAuthService {
 
     this.resetFailedAttempts();
 
+    const now = Date.now();
+    const sessionId = this.generateSessionId();
     const sessionUser = {
       username: user.username,
       name: user.name,
@@ -374,19 +509,33 @@ class SecureAuthService {
       ward: user.ward,
       district: user.district || "",
       canViewCaseDetails: user.role === "ADMIN" ? true : !!user.canViewCaseDetails,
-      mustChangePassword: !!user.mustChangePassword
+      mustChangePassword: !!user.mustChangePassword,
+      sessionId,
+      loggedInAt: now
     };
 
     const sessionData = {
       user: sessionUser,
-      loggedInAt: Date.now(),
-      expiresAt: Date.now() + SESSION_TTL_MS
+      loggedInAt: now,
+      lastSeenAt: now,
+      lastView: "Trang chủ",
+      expiresAt: now + SESSION_TTL_MS
     };
 
     this.currentUser = sessionUser;
     try {
       localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(sessionData));
     } catch (e) {}
+
+    this.recordAuditEvent("LOGIN_SUCCESS", {
+      status: "ONLINE",
+      sessionId,
+      username: sessionUser.username,
+      name: sessionUser.name,
+      role: sessionUser.role,
+      ward: sessionUser.ward,
+      details: `Đăng nhập thành công (${sessionUser.mustChangePassword ? "Cần đổi MK lần đầu" : "Đã kích hoạt"})`
+    });
 
     window.dispatchEvent(new CustomEvent("auth:change", { detail: { user: sessionUser } }));
     if (typeof updateAuthUI === "function") {
@@ -395,7 +544,21 @@ class SecureAuthService {
     return { success: true, user: sessionUser, mustChangePassword: !!user.mustChangePassword };
   }
 
-  logout() {
+  logout(isSilentExpiry = false) {
+    const prevUser = this.currentUser;
+    if (prevUser && !isSilentExpiry) {
+      const meta = this.getSessionMetadata();
+      const durMin = meta?.loggedInAt ? Math.max(0, Math.round((Date.now() - meta.loggedInAt) / 60000)) : 0;
+      this.recordAuditEvent("LOGOUT", {
+        status: "OFFLINE",
+        sessionId: prevUser.sessionId || "--",
+        username: prevUser.username,
+        name: prevUser.name,
+        role: prevUser.role,
+        ward: prevUser.ward,
+        details: `Đăng xuất hệ thống (Thời gian phiên: ${durMin} phút)`
+      });
+    }
     this.currentUser = null;
     try {
       localStorage.removeItem(AUTH_SESSION_KEY);
@@ -442,6 +605,10 @@ class SecureAuthService {
     users[idx].canViewCaseDetails = !users[idx].canViewCaseDetails;
     this.saveUsers(users);
     const stateLabel = users[idx].canViewCaseDetails ? "ĐÃ CẤP QUYỀN" : "ĐÃ THU HỒI QUYỀN";
+    this.recordAuditEvent("PERM_TOGGLED", {
+      status: "UPDATED",
+      details: `${stateLabel} xem chi tiết ca bệnh cho @${users[idx].username}`
+    });
     return {
       success: true,
       enabled: users[idx].canViewCaseDetails,
@@ -498,6 +665,10 @@ class SecureAuthService {
     } catch (e) {}
 
     window.dispatchEvent(new CustomEvent("auth:change", { detail: { user: this.currentUser } }));
+    this.recordAuditEvent("FORCE_PW_CHANGE", {
+      status: "UPDATED",
+      details: `Tài khoản @${this.currentUser.username} đã đổi mật khẩu kích hoạt`
+    });
     return { success: true, message: "Đổi mật khẩu thành công! Tài khoản của bạn đã được kích hoạt an toàn." };
   }
 
@@ -549,6 +720,10 @@ class SecureAuthService {
 
     users.push(newUser);
     this.saveUsers(users);
+    this.recordAuditEvent("USER_CREATED", {
+      status: "UPDATED",
+      details: `Tạo tài khoản @${newUser.username} (${newUser.role} • ${newUser.ward})`
+    });
 
     return { success: true, message: `Đã tạo tài khoản cho "${name}" thành công!`, user: newUser };
   }
@@ -572,6 +747,10 @@ class SecureAuthService {
     }
 
     this.saveUsers(users);
+    this.recordAuditEvent("USER_DELETED", {
+      status: "UPDATED",
+      details: `Xóa tài khoản @${trimmedUser}`
+    });
     return { success: true, message: `Đã xóa tài khoản "${username}" thành công!` };
   }
 
@@ -598,6 +777,10 @@ class SecureAuthService {
     users[idx].passwordHash = newHash;
     users[idx].mustChangePassword = true; // Bắt buộc trạm y tế phải đổi mật khẩu khi đăng nhập
     this.saveUsers(users);
+    this.recordAuditEvent("PW_RESET", {
+      status: "UPDATED",
+      details: `Admin đặt lại mật khẩu cho tài khoản @${users[idx].username}`
+    });
 
     return { 
       success: true, 
@@ -1014,13 +1197,13 @@ window.submitForceChangePassword = async function() {
     return;
   }
 
-  if (newPassword === "tyt123" || newPassword === "admin123") {
+  if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123") {
     if (msgEl) {
       msgEl.style.display = "block";
       msgEl.style.background = "rgba(239, 68, 68, 0.2)";
       msgEl.style.color = "#fca5a5";
       msgEl.style.border = "1px solid #ef4444";
-      msgEl.innerText = "Mật khẩu mới không được trùng với mật khẩu mặc định (tyt123)!";
+      msgEl.innerText = "Mật khẩu mới không được trùng với mật khẩu mặc định!";
     }
     return;
   }
@@ -1041,16 +1224,360 @@ window.submitForceChangePassword = async function() {
   }
 };
 
+// ============================================================================
+// HỆ THỐNG WATERMARK ĐỊNH DANH CHỐNG CHỤP MÀN HÌNH & NHẬT KÝ TRUY VẾT
+// ============================================================================
+window.cdcWatermark = {
+  _timer: null,
+  _observer: null,
+  _guardBusy: false,
+
+  buildSvgOverlayUri(user, timeStr, isLight) {
+    const line1 = `CDC ĐÀ NẴNG • @${user.username} • ${user.ward === "ALL" ? "TOÀN TP" : user.ward}`;
+    const line2 = `${timeStr} • ${user.sessionId || "SID-000000"} • TRẠNG THÁI: ONLINE`;
+    const color = isLight ? "rgba(15, 23, 42, 0.085)" : "rgba(226, 232, 240, 0.095)";
+    const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="380" height="220" viewBox="0 0 380 220">
+      <g transform="translate(190 110) rotate(-26)">
+        <text x="0" y="-8" text-anchor="middle" fill="${color}" font-family="Fira Sans, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.6">${esc(line1)}</text>
+        <text x="0" y="12" text-anchor="middle" fill="${color}" font-family="Fira Code, monospace" font-size="11" font-weight="700">${esc(line2)}</text>
+      </g>
+    </svg>`;
+    return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
+  },
+
+  sync() {
+    const auth = window.authService;
+    const user = auth && auth.isAuthenticated() ? auth.getCurrentUser() : null;
+    let overlay = document.getElementById("security-watermark-overlay");
+
+    if (!user) {
+      if (overlay) {
+        overlay.style.display = "none";
+        overlay.style.backgroundImage = "none";
+      }
+      document.querySelectorAll(".sec-form-stamp").forEach(el => { el.innerHTML = ""; el.style.display = "none"; });
+      const gisFloat = document.getElementById("gis-floating-wm-stamp");
+      if (gisFloat) gisFloat.style.display = "none";
+      const tvPill = document.getElementById("tv-security-watermark-pill");
+      if (tvPill) tvPill.innerText = "";
+      this.stopTimers();
+      return;
+    }
+
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "security-watermark-overlay";
+      overlay.setAttribute("aria-hidden", "true");
+      document.body.prepend(overlay);
+    }
+
+    const timeStr = auth.formatLocalDateTime(Date.now());
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    this._guardBusy = true;
+    overlay.style.display = "block";
+    overlay.style.opacity = "1";
+    overlay.style.visibility = "visible";
+    overlay.style.pointerEvents = "none";
+    overlay.style.backgroundImage = this.buildSvgOverlayUri(user, timeStr, isLight);
+    this._guardBusy = false;
+
+    const roleText = user.role === "ADMIN" ? "ADMIN CDC" : (user.role === "UBND" ? "UBND XÃ/PHƯỜNG" : "TRẠM Y TẾ");
+    const wardText = user.ward === "ALL" ? "Toàn TP Đà Nẵng" : user.ward;
+    const sid = user.sessionId || "SID-000000";
+
+    document.querySelectorAll(".sec-form-stamp").forEach(el => {
+      const formTitle = el.getAttribute("data-wm-stamp") || "Biểu mẫu & Số liệu";
+      el.style.display = "flex";
+      el.innerHTML = `
+        <span><i class="fa-solid fa-shield-halved" style="color:var(--accent-cyan); margin-right:4px;"></i><b>${formTitle}</b> • Đang xem bởi: <b>${user.name}</b> (<code>@${user.username}</code> • ${roleText} • ${wardText})</span>
+        <span><span class="wm-status-dot"></span>Trạng thái: <b>Đang hoạt động</b> • Mã phiên: <code>${sid}</code> • <b>${timeStr}</b></span>
+      `;
+    });
+
+    const gisFloat = document.getElementById("gis-floating-wm-stamp");
+    if (gisFloat) {
+      gisFloat.style.display = "block";
+      gisFloat.innerHTML = `<i class="fa-solid fa-shield-halved" style="color:#38bdf8; margin-right:4px;"></i>@${user.username} (${wardText}) • ${sid} • ${timeStr}`;
+    }
+
+    const tvPill = document.getElementById("tv-security-watermark-pill");
+    if (tvPill) {
+      tvPill.innerHTML = `<i class="fa-solid fa-shield-halved"></i> @${user.username} • ${sid} • ${timeStr}`;
+    }
+
+    this.ensureTimers();
+    this.ensureMutationGuard();
+  },
+
+  ensureTimers() {
+    if (!this._timer) {
+      this._timer = setInterval(() => {
+        if (window.authService?.isAuthenticated()) {
+          window.authService.updateSessionHeartbeat();
+          this.sync();
+        }
+      }, 15000);
+    }
+  },
+
+  stopTimers() {
+    if (this._timer) {
+      clearInterval(this._timer);
+      this._timer = null;
+    }
+    if (this._observer) {
+      this._observer.disconnect();
+      this._observer = null;
+    }
+  },
+
+  ensureMutationGuard() {
+    if (this._observer || typeof MutationObserver === "undefined") return;
+    this._observer = new MutationObserver(() => {
+      if (this._guardBusy || !window.authService?.isAuthenticated()) return;
+      const overlay = document.getElementById("security-watermark-overlay");
+      if (!overlay || overlay.style.display === "none" || overlay.style.visibility === "hidden" || overlay.style.opacity === "0") {
+        this.sync();
+      }
+    });
+    this._observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+  }
+};
+
+window.handleGateLoginSubmit = async function() {
+  const userInput = document.getElementById("gate-username");
+  const passInput = document.getElementById("gate-password");
+  const errBox = document.getElementById("gate-error-msg");
+  const username = userInput ? userInput.value.trim() : "";
+  const password = passInput ? passInput.value : "";
+
+  if (!username || !password) {
+    if (errBox) {
+      errBox.innerText = "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu!";
+      errBox.style.display = "block";
+    }
+    return;
+  }
+
+  try {
+    const res = await window.authService.login(username, password);
+    if (res.success) {
+      if (errBox) errBox.style.display = "none";
+      if (userInput) userInput.value = "";
+      if (passInput) passInput.value = "";
+      updateAuthUI();
+      if (res.mustChangePassword && typeof openForceChangePasswordModal === "function") {
+        openForceChangePasswordModal();
+      }
+    } else if (errBox) {
+      errBox.innerText = res.message;
+      errBox.style.display = "block";
+    }
+  } catch (err) {
+    if (errBox) {
+      errBox.innerText = "Lỗi xử lý xác thực: " + (err.message || "Vui lòng thử lại!");
+      errBox.style.display = "block";
+    }
+  }
+};
+
+window.toggleGatePasswordVisibility = function() {
+  const inp = document.getElementById("gate-password");
+  const icon = document.getElementById("gate-pw-eye-icon");
+  if (!inp) return;
+  const isPw = inp.type === "password";
+  inp.type = isPw ? "text" : "password";
+  if (icon) icon.className = isPw ? "fa-solid fa-eye-slash" : "fa-solid fa-eye";
+};
+
+window.openMySessionModal = function() {
+  const auth = window.authService;
+  const user = auth?.getCurrentUser();
+  if (!user) return;
+  const meta = auth.getSessionMetadata();
+  const body = document.getElementById("my-session-modal-body");
+  if (body) {
+    const roleLabel = user.role === "ADMIN" ? "Quản trị viên CDC (Toàn TP)" : (user.role === "UBND" ? "UBND Xã/Phường" : "Trạm Y tế Xã/Phường");
+    const loginStr = auth.formatLocalDateTime(meta?.loggedInAt || user.loggedInAt || Date.now());
+    const expStr = meta?.expiresAt ? auth.formatLocalDateTime(meta.expiresAt) : "--";
+    body.innerHTML = `
+      <div style="background:rgba(14,165,233,0.1); border:1px solid rgba(56,189,248,0.35); border-radius:10px; padding:0.75rem 0.9rem; margin-bottom:0.85rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+          <b><i class="fa-solid fa-circle-check" style="color:#10b981;"></i> Trạng thái: Đang hoạt động (ONLINE)</b>
+          <code style="color:var(--accent-cyan); font-weight:800;">${user.sessionId}</code>
+        </div>
+      </div>
+      <div style="display:grid; gap:0.4rem;">
+        <div><b>Đơn vị:</b> ${user.name}</div>
+        <div><b>Tài khoản:</b> <code>@${user.username}</code></div>
+        <div><b>Vai trò:</b> ${roleLabel}</div>
+        <div><b>Địa bàn:</b> ${user.ward === "ALL" ? "Toàn TP Đà Nẵng" : user.ward}</div>
+        <div><b>Quyền xem ca bệnh cá nhân:</b> ${auth.canViewCaseDetails() ? "<span style='color:#34d399;'>Được cấp quyền</span>" : "<span style='color:#fbbf24;'>Chỉ xem tổng hợp & ODN SXH</span>"}</div>
+        <div><b>Thời điểm đăng nhập:</b> ${loginStr}</div>
+        <div><b>Hiệu lực phiên đến:</b> ${expStr}</div>
+        <div><b>Thiết bị truy cập:</b> ${auth.getDeviceSummary()}</div>
+      </div>
+      <div style="display:flex; gap:0.5rem; margin-top:1rem; justify-content:flex-end; flex-wrap:wrap;">
+        ${auth.isAdmin() ? `<button type="button" class="btn-secondary" onclick="closeMySessionModal(); openAuditLogsModal();"><i class="fa-solid fa-clipboard-check"></i> Mở Nhật Ký Log</button>` : ""}
+        <button type="button" class="btn-secondary" onclick="closeMySessionModal(); openForceChangePasswordModal();"><i class="fa-solid fa-key"></i> Đổi mật khẩu</button>
+        <button type="button" class="btn-primary" style="background:#ef4444; border-color:#ef4444;" onclick="closeMySessionModal(); handleLogoutClick();"><i class="fa-solid fa-right-from-bracket"></i> Đăng xuất</button>
+      </div>
+    `;
+  }
+  const modal = document.getElementById("modal-my-session");
+  if (modal) { modal.classList.add("active"); modal.style.display = "flex"; }
+};
+
+window.closeMySessionModal = function() {
+  const modal = document.getElementById("modal-my-session");
+  if (modal) { modal.classList.remove("active"); modal.style.display = "none"; }
+};
+
+window.openAuditLogsModal = function() {
+  if (!window.authService?.isAdmin()) {
+    alert("Chỉ Quản trị viên (Admin CDC) mới có quyền truy cập Nhật ký đăng nhập & truy vết!");
+    return;
+  }
+  const modal = document.getElementById("modal-audit-logs");
+  if (modal) { modal.classList.add("active"); modal.style.display = "flex"; }
+  renderAuditLogsTable();
+};
+
+window.closeAuditLogsModal = function() {
+  const modal = document.getElementById("modal-audit-logs");
+  if (modal) { modal.classList.remove("active"); modal.style.display = "none"; }
+};
+
+window.renderAuditLogsTable = function() {
+  const auth = window.authService;
+  const tbody = document.getElementById("audit-logs-tbody");
+  const kpiRow = document.getElementById("audit-kpi-row");
+  if (!auth || !tbody) return;
+
+  const allLogs = auth.getAuditLogs();
+  const q = (document.getElementById("audit-search-input")?.value || "").trim().toLowerCase();
+  const typeFilter = document.getElementById("audit-type-filter")?.value || "ALL";
+  const curUser = auth.getCurrentUser();
+
+  if (kpiRow) {
+    const okCount = allLogs.filter(l => l.eventType === "LOGIN_SUCCESS").length;
+    const failCount = allLogs.filter(l => l.eventType === "LOGIN_FAILED" || l.eventType === "LOCKOUT").length;
+    kpiRow.innerHTML = `
+      <div class="audit-kpi-box">
+        <div class="audit-kpi-lbl">Phiên hiện tại</div>
+        <div class="audit-kpi-val" style="color:var(--accent-cyan); font-family:'Fira Code', monospace;">${curUser?.sessionId || "--"}</div>
+      </div>
+      <div class="audit-kpi-box">
+        <div class="audit-kpi-lbl">Đăng nhập thành công</div>
+        <div class="audit-kpi-val" style="color:#34d399;">${okCount}</div>
+      </div>
+      <div class="audit-kpi-box">
+        <div class="audit-kpi-lbl">Cảnh báo sai MK / Khóa</div>
+        <div class="audit-kpi-val" style="color:${failCount > 0 ? '#f87171' : 'var(--text-main)'};">${failCount}</div>
+      </div>
+      <div class="audit-kpi-box">
+        <div class="audit-kpi-lbl">Tổng bản ghi nhật ký</div>
+        <div class="audit-kpi-val">${allLogs.length}</div>
+      </div>
+    `;
+  }
+
+  const filtered = allLogs.filter(item => {
+    if (typeFilter === "LOGIN_FAILED" && item.eventType !== "LOGIN_FAILED" && item.eventType !== "LOCKOUT") return false;
+    else if (typeFilter === "LOGOUT" && item.eventType !== "LOGOUT" && item.eventType !== "SESSION_EXPIRED") return false;
+    else if (typeFilter === "SECURITY_ADMIN" && !["FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
+    else if (typeFilter === "LOGIN_SUCCESS" && item.eventType !== "LOGIN_SUCCESS") return false;
+    else if (typeFilter === "VIEW_ACCESS" && item.eventType !== "VIEW_ACCESS") return false;
+
+    if (q) {
+      const hay = `${item.localTime} ${item.sessionId} ${item.username} ${item.name} ${item.ward} ${item.eventType} ${item.details}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Không tìm thấy bản ghi nhật ký phù hợp.</td></tr>`;
+    return;
+  }
+
+  const eventLabels = {
+    LOGIN_SUCCESS: "Đăng nhập",
+    LOGIN_FAILED: "Sai mật khẩu",
+    LOCKOUT: "Khóa tạm thời",
+    LOGOUT: "Đăng xuất",
+    SESSION_EXPIRED: "Hết phiên",
+    FORCE_PW_CHANGE: "Đổi MK lần đầu",
+    PW_RESET: "Đặt lại MK",
+    USER_CREATED: "Tạo tài khoản",
+    USER_DELETED: "Xóa tài khoản",
+    PERM_TOGGLED: "Đổi phân quyền",
+    VIEW_ACCESS: "Truy cập mục"
+  };
+
+  tbody.innerHTML = filtered.slice(0, 200).map(l => {
+    const stClass = l.status === "ONLINE" ? "audit-st-online"
+      : (l.status === "WARNING" ? "audit-st-warning"
+        : (l.status === "BLOCKED" ? "audit-st-blocked"
+          : (l.status === "UPDATED" ? "audit-st-updated" : "audit-st-offline")));
+    return `
+      <tr>
+        <td style="white-space:nowrap; font-family:'Fira Code', monospace; font-size:0.7rem;">${l.localTime}</td>
+        <td><code style="font-weight:700; color:var(--accent-cyan);">${l.sessionId}</code></td>
+        <td>
+          <div style="font-weight:700;">@${l.username} <span style="font-size:0.65rem; color:var(--text-muted);">(${l.role})</span></div>
+          <div style="font-size:0.66rem; color:var(--text-muted);">${l.name}</div>
+        </td>
+        <td style="font-weight:600; font-size:0.72rem;">${eventLabels[l.eventType] || l.eventType}</td>
+        <td style="text-align:center;"><span class="audit-status-badge ${stClass}">${l.status}</span></td>
+        <td style="font-size:0.7rem;">
+          <div>${l.details || "--"}</div>
+          <div style="font-size:0.64rem; color:var(--text-muted);">${l.device || ""}</div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+};
+
+window.exportAuditLogsCsv = function() {
+  if (!window.authService?.isAdmin()) return;
+  const logs = window.authService.getAuditLogs();
+  const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
+  const header = ["Thoi gian", "Ma phien (Watermark)", "Tai khoan", "Don vi", "Vai tro", "Dia ban", "Su kien", "Trang thai", "Chi tiet", "Thiet bi"];
+  const rows = [header.join(",")];
+  logs.forEach(l => {
+    rows.push([
+      esc(l.localTime), esc(l.sessionId), esc(l.username), esc(l.name),
+      esc(l.role), esc(l.ward), esc(l.eventType), esc(l.status), esc(l.details), esc(l.device)
+    ].join(","));
+  });
+  const blob = new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `CDC_DaNang_Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 window.updateAuthUI = function() {
-  const user = window.authService ? window.authService.getCurrentUser() : null;
+  const auth = window.authService;
+  const user = auth ? auth.getCurrentUser() : null;
+  const gateEl = document.getElementById("auth-gate-overlay");
   const btnLogin = document.getElementById("btn-open-login");
   const profileBox = document.getElementById("user-profile-box");
   const btnManage = document.getElementById("btn-open-manage-users");
+  const btnAuditLogs = document.getElementById("btn-open-audit-logs");
+  const btnHeroAudit = document.getElementById("btn-hero-audit-logs");
   const btnLogout = document.getElementById("btn-logout");
   const btnSim = document.getElementById("btn-toggle-sim");
   const btnUpload = document.getElementById("btn-open-upload");
   const guestView = document.getElementById("guest-view");
   const mapEl = document.getElementById("map");
+  const tvView = document.getElementById("tv-wallboard-view");
 
   const scopeBanner = document.getElementById("scope-banner");
   const scopeIcon = document.getElementById("scope-icon");
@@ -1058,6 +1585,8 @@ window.updateAuthUI = function() {
   const scopeDesc = document.getElementById("scope-desc");
 
   if (user) {
+    document.body.classList.remove("auth-locked");
+    if (gateEl) gateEl.style.display = "none";
     if (btnLogin) btnLogin.style.display = "none";
     if (profileBox) profileBox.style.display = "flex";
     if (btnLogout) btnLogout.style.display = "flex";
@@ -1067,18 +1596,27 @@ window.updateAuthUI = function() {
       if (typeof openForceChangePasswordModal === "function") {
         openForceChangePasswordModal();
       }
-    } else {
-      if (typeof closeForceChangePasswordModal === "function") {
-        closeForceChangePasswordModal();
-      }
+    } else if (typeof closeForceChangePasswordModal === "function") {
+      closeForceChangePasswordModal();
     }
-
-    // Khi đã xác thực: Mở khóa bản đồ GIS, ẩn Dashboard khách
-    if (guestView) guestView.style.display = "none";
-    if (mapEl) mapEl.style.display = "block";
 
     const nameEl = document.getElementById("user-display-name");
     if (nameEl) nameEl.innerText = user.name;
+
+    const sidEl = document.getElementById("user-session-id-pill");
+    if (sidEl) sidEl.innerText = `${user.sessionId || "SID-000000"} • ONLINE`;
+
+    const meta = auth.getSessionMetadata();
+    const heroUser = document.getElementById("hero-sec-username");
+    const heroRole = document.getElementById("hero-sec-role");
+    const heroWard = document.getElementById("hero-sec-ward");
+    const heroSid = document.getElementById("hero-sec-sid");
+    const heroLoginAt = document.getElementById("hero-sec-login-at");
+    if (heroUser) heroUser.innerText = `@${user.username}`;
+    if (heroRole) heroRole.innerText = user.role;
+    if (heroWard) heroWard.innerText = user.ward === "ALL" ? "Toàn TP Đà Nẵng" : user.ward;
+    if (heroSid) heroSid.innerText = user.sessionId || "SID-000000";
+    if (heroLoginAt) heroLoginAt.innerText = auth.formatLocalDateTime(meta?.loggedInAt || user.loggedInAt || Date.now());
 
     const roleBadge = document.getElementById("user-display-role");
     const avatarBadge = document.getElementById("user-avatar-badge");
@@ -1093,6 +1631,8 @@ window.updateAuthUI = function() {
         avatarBadge.innerHTML = `<i class="fa-solid fa-user-shield"></i>`;
       }
       if (btnManage) btnManage.style.display = "flex";
+      if (btnAuditLogs) btnAuditLogs.style.display = "flex";
+      if (btnHeroAudit) btnHeroAudit.style.display = "flex";
       if (btnSim) btnSim.style.display = "flex";
       if (btnUpload) btnUpload.style.display = "flex";
 
@@ -1100,7 +1640,7 @@ window.updateAuthUI = function() {
         scopeBanner.className = "scope-alert-card scope-admin";
         if (scopeIcon) scopeIcon.className = "fa-solid fa-shield-halved";
         if (scopeTitle) scopeTitle.innerText = "CHẾ ĐỘ QUẢN TRỊ VIÊN CDC (TOÀN THÀNH PHỐ)";
-        if (scopeDesc) scopeDesc.innerText = "Toàn quyền truy cập cả thành phố: Xem Ổ dịch nhỏ SXH (ODN), Chi tiết ca bệnh cá nhân, quản lý tài khoản & dập dịch.";
+        if (scopeDesc) scopeDesc.innerText = "Toàn quyền truy cập cả thành phố: Xem Ổ dịch nhỏ SXH (ODN), Chi tiết ca bệnh cá nhân, quản lý tài khoản & nhật ký truy vết.";
       }
     } else {
       const isUbnd = user.role === "UBND";
@@ -1114,6 +1654,8 @@ window.updateAuthUI = function() {
         avatarBadge.innerHTML = isUbnd ? `<i class="fa-solid fa-landmark"></i>` : `<i class="fa-solid fa-house-medical"></i>`;
       }
       if (btnManage) btnManage.style.display = "none";
+      if (btnAuditLogs) btnAuditLogs.style.display = "none";
+      if (btnHeroAudit) btnHeroAudit.style.display = "none";
       if (btnSim) btnSim.style.display = "none";
       if (btnUpload) btnUpload.style.display = "none";
 
@@ -1124,36 +1666,47 @@ window.updateAuthUI = function() {
         if (scopeDesc) {
           scopeDesc.innerText = hasCasePerm
             ? `Đơn vị được phân quyền xem Ổ dịch nhỏ SXH & Chi tiết ca bệnh trên địa bàn ${user.ward}.`
-            : `Chế độ Giám sát Ổ Dịch Nhỏ SXH (ODN): Chỉ hiển thị các ổ dịch nhỏ SXH theo Tổ dân phố thuộc ${user.ward} để xử lý (ẩn chi tiết ca bệnh).`;
+            : `Chế độ Giám sát Ổ Dịch Nhỏ SXH (ODN): Xem toàn bộ biểu mẫu báo cáo & ổ dịch nhỏ SXH theo Tổ dân phố thuộc ${user.ward} (ẩn chi tiết ca bệnh).`;
         }
       }
     }
   } else {
-    // KHÁCH CHƯA ĐĂNG NHẬP
+    // CHƯA ĐĂNG NHẬP: KHÓA TOÀN BỘ HỆ THỐNG BẰNG CỔNG ĐĂNG NHẬP BẮT BUỘC
+    document.body.classList.add("auth-locked");
+    if (gateEl) gateEl.style.display = "flex";
     if (btnLogin) btnLogin.style.display = "flex";
     if (profileBox) profileBox.style.display = "none";
     if (btnManage) btnManage.style.display = "none";
+    if (btnAuditLogs) btnAuditLogs.style.display = "none";
+    if (btnHeroAudit) btnHeroAudit.style.display = "none";
     if (btnLogout) btnLogout.style.display = "none";
     if (btnSim) btnSim.style.display = "none";
     if (btnUpload) btnUpload.style.display = "none";
-
-    // Hiện Dashboard tổng quan ca bệnh Đà Nẵng, bảo mật bản đồ chi tiết
-    if (guestView) guestView.style.display = "block";
+    if (guestView) guestView.style.display = "none";
     if (mapEl) mapEl.style.display = "none";
+    if (tvView) tvView.style.display = "none";
+    document.body.classList.remove("tv-mode-active");
+    if (typeof closeUsersModal === "function") closeUsersModal();
+    if (typeof closeAuditLogsModal === "function") closeAuditLogsModal();
+    if (typeof closeMySessionModal === "function") closeMySessionModal();
 
-    if (scopeBanner) {
-      scopeBanner.className = "scope-alert-card scope-guest";
-      if (scopeIcon) scopeIcon.className = "fa-solid fa-lock";
-      if (scopeTitle) scopeTitle.innerText = "CHẾ ĐỘ KHÁCH (CHƯA ĐĂNG NHẬP)";
-      if (scopeDesc) scopeDesc.innerText = "Bản đồ chi tiết & tọa độ dịch tễ học được bảo mật. Đăng nhập để mở khóa bản đồ GIS.";
-    }
+    const gateUser = document.getElementById("gate-username");
+    if (gateUser) setTimeout(() => gateUser.focus(), 60);
   }
 
-  // Cập nhật chế độ hiển thị View Mode (Guest Dashboard vs GIS Map) nếu app.js đã tải xong
+  // Cập nhật chế độ hiển thị View Mode & đồng bộ Watermark
   if (typeof window.updateViewMode === "function") {
     window.updateViewMode();
   }
+  if (window.cdcWatermark) {
+    window.cdcWatermark.sync();
+  }
 };
+
+// Cập nhật lại watermark ngay khi đổi Giao diện Sáng / Tối
+window.addEventListener("theme:changed", () => {
+  if (window.cdcWatermark) window.cdcWatermark.sync();
+});
 
 // Tự động khởi tạo ngay khi tài liệu sẵn sàng
 if (document.readyState === "loading") {

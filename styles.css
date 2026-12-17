@@ -101,13 +101,14 @@ body {
    HEADER / TOP NAVBAR
    ========================================================================== */
 .header-bar {
-  height: 60px;
+  min-height: 60px;
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 1.25rem;
+  gap: 0.75rem;
+  padding: 0.35rem 1rem;
   z-index: 1000;
   box-shadow: var(--shadow-md);
 }
@@ -115,9 +116,10 @@ body {
 .brand-section {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  min-width: 0;
+  gap: 0.65rem;
+  min-width: 210px;
   flex-shrink: 1;
+  overflow: hidden;
 }
 
 .brand-logo {
@@ -136,17 +138,20 @@ body {
 
 .brand-text {
   min-width: 0;
+  overflow: hidden;
 }
 
 .brand-text h1 {
-  font-size: 0.98rem;
+  font-size: 0.94rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: #ffffff;
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-text p {
@@ -189,25 +194,36 @@ body {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.34rem;
   flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-header {
   background: rgba(51, 65, 85, 0.7);
   border: 1px solid var(--border-color);
   color: var(--text-main);
-  padding: 0.42rem 0.7rem;
+  padding: 0.34rem 0.5rem;
   border-radius: 6px;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 500;
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.28rem;
   white-space: nowrap;
   flex-shrink: 0;
   transition: all 0.2s ease;
+}
+.user-profile-widget {
+  max-width: 170px;
+}
+.user-profile-widget .user-name {
+  max-width: 118px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
 }
 
 .btn-header:hover {
@@ -244,14 +260,14 @@ body {
   background: transparent;
   border: none;
   color: var(--text-muted);
-  font-size: 0.75rem;
+  font-size: 0.71rem;
   font-weight: 600;
-  padding: 0.35rem 0.6rem;
+  padding: 0.3rem 0.5rem;
   border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.26rem;
   white-space: nowrap;
   flex-shrink: 0;
   transition: all 0.2s ease;
@@ -6310,6 +6326,300 @@ body {
 .home-gis-section.home-gis-fullscreen .home-map-slot {
   height: calc(100vh - 235px) !important;
   min-height: 480px !important;
+}
+
+/* ============================================================================
+   BẢO MẬT BẮT BUỘC ĐĂNG NHẬP, WATERMARK CHỐNG CHỤP MÀN HÌNH & NHẬT KÝ TRUY VẾT
+   ============================================================================ */
+body.auth-locked .header-bar,
+body.auth-locked .main-wrapper,
+body.auth-locked #tv-wallboard-view,
+body.auth-locked #gis-time-dock,
+body.auth-locked #security-watermark-overlay {
+  display: none !important;
+}
+body.auth-locked #auth-gate-overlay {
+  display: flex !important;
+}
+
+.auth-gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: radial-gradient(circle at 18% 18%, rgba(14, 165, 233, 0.22), transparent 45%),
+              radial-gradient(circle at 82% 80%, rgba(249, 115, 22, 0.16), transparent 48%),
+              linear-gradient(135deg, #040914 0%, #0b1426 52%, #071120 100%);
+  overflow-y: auto;
+}
+[data-theme="light"] .auth-gate-overlay {
+  background: radial-gradient(circle at 18% 18%, rgba(14, 165, 233, 0.14), transparent 48%),
+              radial-gradient(circle at 82% 80%, rgba(37, 99, 235, 0.12), transparent 50%),
+              linear-gradient(135deg, #eff6ff 0%, #f8fafc 55%, #e2e8f0 100%);
+}
+.auth-gate-theme-btn {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 95002;
+}
+.auth-gate-card {
+  width: 100%;
+  max-width: 470px;
+  border-radius: 18px;
+  padding: 1.65rem 1.75rem 1.45rem;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  backdrop-filter: blur(16px);
+  color: #f8fafc;
+}
+[data-theme="light"] .auth-gate-card {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(14, 165, 233, 0.35);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+.auth-gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+.auth-gate-logo {
+  width: 50px;
+  height: 50px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #0284c7, #06b6d4);
+  color: #ffffff;
+  font-size: 1.4rem;
+  box-shadow: 0 6px 18px rgba(6, 182, 212, 0.35);
+  flex-shrink: 0;
+}
+.auth-gate-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.auth-gate-sub {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+[data-theme="light"] .auth-gate-sub {
+  color: #475569;
+}
+.auth-gate-notice {
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: #bae6fd;
+  margin-bottom: 1rem;
+}
+[data-theme="light"] .auth-gate-notice {
+  background: rgba(14, 165, 233, 0.08);
+  border-color: rgba(2, 132, 199, 0.32);
+  color: #0c4a6e;
+}
+.auth-gate-pw-wrap {
+  position: relative;
+}
+.auth-gate-pw-toggle {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 0.25rem;
+}
+.auth-gate-footer-sec {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.71rem;
+  color: #94a3b8;
+  text-align: center;
+}
+[data-theme="light"] .auth-gate-footer-sec {
+  color: #475569;
+}
+
+/* Watermark lưới chéo toàn màn hình (không cản thao tác chuột) */
+#security-watermark-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none !important;
+  user-select: none !important;
+  z-index: 100050;
+  background-repeat: repeat;
+  background-position: 0 0;
+}
+@media print {
+  #security-watermark-overlay,
+  .sec-form-stamp,
+  .gis-floating-wm-stamp {
+    display: flex !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+
+/* Dấu định danh tài khoản tại các biểu mẫu, bảng biểu, biểu đồ & bản đồ */
+.sec-form-stamp {
+  margin-top: 0.7rem;
+  padding: 0.42rem 0.72rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px dashed rgba(56, 189, 248, 0.36);
+  color: #94a3b8;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.9rem;
+  user-select: none;
+}
+.sec-form-stamp b {
+  color: #e2e8f0;
+}
+.sec-form-stamp code {
+  background: rgba(14, 165, 233, 0.16);
+  color: #38bdf8;
+  padding: 0.08rem 0.38rem;
+  border-radius: 4px;
+  font-weight: 700;
+  font-family: "Fira Code", monospace;
+}
+.sec-form-stamp .wm-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+  margin-right: 4px;
+}
+[data-theme="light"] .sec-form-stamp {
+  background: #f1f5f9;
+  border-color: rgba(2, 132, 199, 0.35);
+  color: #475569;
+}
+[data-theme="light"] .sec-form-stamp b {
+  color: #0f172a;
+}
+[data-theme="light"] .sec-form-stamp code {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+}
+
+.gis-floating-wm-stamp {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 997;
+  pointer-events: none;
+  user-select: none;
+  padding: 0.28rem 0.58rem;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #cbd5e1;
+  font-size: 0.64rem;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+  max-width: calc(100% - 20px);
+}
+[data-theme="light"] .gis-floating-wm-stamp {
+  background: rgba(255, 255, 255, 0.9);
+  color: #0f172a;
+  border-color: rgba(2, 132, 199, 0.45);
+}
+
+.tv-wm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Modal Nhật ký Đăng nhập & Truy vết (Audit Log) */
+.audit-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+.audit-kpi-box {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(51, 65, 85, 0.6);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+}
+[data-theme="light"] .audit-kpi-box {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+.audit-kpi-lbl {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.audit-kpi-val {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-main);
+  margin-top: 2px;
+}
+.audit-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.audit-st-online { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+.audit-st-warning { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+.audit-st-blocked { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
+.audit-st-offline { background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid rgba(100, 116, 139, 0.4); }
+.audit-st-updated { background: rgba(14, 165, 233, 0.18); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+[data-theme="light"] .audit-st-online { color: #047857; }
+[data-theme="light"] .audit-st-warning { color: #b45309; }
+[data-theme="light"] .audit-st-blocked { color: #b91c1c; }
+[data-theme="light"] .audit-st-offline { color: #475569; }
+[data-theme="light"] .audit-st-updated { color: #0369a1; }
+
+@media (max-width: 680px) {
+  .audit-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 768px) {
   .home-gis-section.home-gis-fullscreen .home-map-slot {

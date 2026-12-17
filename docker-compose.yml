@@ -1,8 +1,23 @@
 services:
+  api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: always
+    environment:
+      DATABASE_URL: "${DATABASE_URL:-}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      PGSSL: "${PGSSL:-false}"
+      PORT: "3001"
+    expose:
+      - "3001"
+
   web:
     build:
       context: .
       dockerfile: Dockerfile
     restart: always
+    depends_on:
+      - api
     expose:
       - "80"

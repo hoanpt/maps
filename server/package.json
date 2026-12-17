@@ -1,0 +1,13 @@
+{
+  "name": "cdc-danang-epi-api",
+  "version": "1.0.0",
+  "description": "Backend API & PostgreSQL 18 persistence for CDC Da Nang Digital Epidemiology Map",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}

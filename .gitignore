@@ -19,10 +19,12 @@ ENV/
 Thumbs.db
 desktop.ini
 
-# Environment variables
+# Environment variables & Node
 .env
 .env.local
 .env.*.local
+node_modules/
+server/node_modules/
 
 # IDE
 .idea/

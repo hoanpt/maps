@@ -13,5 +13,6 @@ __pycache__
 *.pyc
 .env
 .env.*
+server/node_modules
 .DS_Store
 Thumbs.db

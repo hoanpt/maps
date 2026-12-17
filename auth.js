@@ -7,6 +7,7 @@
 
 const AUTH_STORAGE_KEY = "CDC_EPIDEMIOLOGY_USERS_DB_V4";
 const AUTH_SESSION_KEY = "CDC_EPIDEMIOLOGY_SESSION_V4";
+const AUTH_TOKEN_KEY = "CDC_AUTH_TOKEN_V5";
 const AUTH_ATTEMPTS_KEY = "CDC_AUTH_ATTEMPTS_V4";
 const AUTH_AUDIT_LOG_KEY = "CDC_AUTH_AUDIT_LOG_V1";
 const MAX_AUDIT_LOGS = 600;
@@ -166,7 +167,70 @@ function buildPreseededUsers() {
 
 class SecureAuthService {
   constructor() {
+    this.serverMode = false;
+    this.serverInfo = null;
+    this._usersCache = null;
     this.currentUser = this.loadValidSession();
+    this.readyPromise = this.initBackend();
+  }
+
+  getToken() {
+    try { return localStorage.getItem(AUTH_TOKEN_KEY) || ""; } catch (_) { return ""; }
+  }
+
+  setToken(token) {
+    try {
+      if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+      else localStorage.removeItem(AUTH_TOKEN_KEY);
+    } catch (_) {}
+  }
+
+  async apiFetch(url, options = {}) {
+    const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+    const token = this.getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(url, Object.assign({}, options, { headers }));
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  async initBackend() {
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (!r.ok) return false;
+      const info = await r.json().catch(() => null);
+      if (info && info.ok && info.db === "connected") {
+        this.serverMode = true;
+        this.serverInfo = info;
+        const token = this.getToken();
+        if (token) {
+          const me = await this.apiFetch("/api/auth/me", { cache: "no-store" });
+          if (me.ok && me.data?.user) {
+            this.currentUser = me.data.user;
+            try {
+              const existingMeta = this.getSessionMetadata() || {};
+              localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
+                user: me.data.user,
+                loggedInAt: me.data.user.loggedInAt || existingMeta.loggedInAt || Date.now(),
+                lastSeenAt: Date.now(),
+                expiresAt: me.data.user.expiresAt || (Date.now() + SESSION_TTL_MS)
+              }));
+            } catch (_) {}
+            window.dispatchEvent(new CustomEvent("auth:change", { detail: { user: this.currentUser } }));
+          } else if (me.status === 401) {
+            this.logout(true);
+            return true;
+          }
+        } else if (this.currentUser) {
+          // Chặn session localStorage cũ nếu hệ thống đang chạy máy chủ PostgreSQL thật
+          this.logout(true);
+          return true;
+        }
+        if (typeof updateAuthUI === "function") updateAuthUI();
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   isFirstRun() {
@@ -409,11 +473,24 @@ class SecureAuthService {
       role: info.role || cur.role || "--",
       ward: info.ward || cur.ward || "--",
       details: info.details || "",
+      ipAddress: info.ipAddress || "",
       device: info.device || this.getDeviceSummary()
     };
     const logs = this.getAuditLogs();
     logs.unshift(entry);
     this.saveAuditLogs(logs);
+
+    if (this.serverMode && this.getToken() && ["VIEW_ACCESS", "SYNC_DATA", "EXPORT_ACTION"].includes(eventType)) {
+      fetch("/api/audit/event", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${this.getToken()}`
+        },
+        body: JSON.stringify({ eventType, details: entry.details, device: entry.device })
+      }).catch(() => {});
+    }
     return entry;
   }
 
@@ -430,6 +507,20 @@ class SecureAuthService {
         }
       }
     } catch (_) {}
+
+    if (this.serverMode && this.getToken()) {
+      fetch("/api/auth/heartbeat", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${this.getToken()}`
+        },
+        body: JSON.stringify({ viewLabel: viewLabel || "" })
+      }).then(r => {
+        if (r.status === 401) this.logout(true);
+      }).catch(() => {});
+    }
   }
 
   getSessionMetadata() {
@@ -442,6 +533,39 @@ class SecureAuthService {
   }
 
   async login(username, password) {
+    if (this.readyPromise) {
+      await this.readyPromise.catch(() => false);
+    }
+
+    if (this.serverMode) {
+      try {
+        const resp = await this.apiFetch("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password, device: this.getDeviceSummary() })
+        });
+        const res = resp.data || {};
+        if (!resp.ok || !res.success || !res.user) {
+          return { success: false, message: res.message || "Đăng nhập thất bại!" };
+        }
+        this.setToken(res.token || "");
+        this.currentUser = res.user;
+        try {
+          localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
+            user: res.user,
+            loggedInAt: res.user.loggedInAt || Date.now(),
+            lastSeenAt: Date.now(),
+            lastView: "Trang chủ",
+            expiresAt: res.expiresAt || (Date.now() + SESSION_TTL_MS)
+          }));
+        } catch (_) {}
+        window.dispatchEvent(new CustomEvent("auth:change", { detail: { user: res.user } }));
+        if (typeof updateAuthUI === "function") updateAuthUI();
+        return { success: true, user: res.user, mustChangePassword: !!res.mustChangePassword };
+      } catch (err) {
+        return { success: false, message: "Không thể kết nối máy chủ xác thực: " + (err.message || "") };
+      }
+    }
+
     const lockout = this.checkLockout();
     if (lockout.locked) {
       this.recordAuditEvent("LOCKOUT", {
@@ -546,6 +670,18 @@ class SecureAuthService {
 
   logout(isSilentExpiry = false) {
     const prevUser = this.currentUser;
+    const prevToken = this.getToken();
+    if (this.serverMode && prevToken && !isSilentExpiry) {
+      fetch("/api/auth/logout", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${prevToken}`
+        },
+        body: JSON.stringify({ device: this.getDeviceSummary() })
+      }).catch(() => {});
+    }
     if (prevUser && !isSilentExpiry) {
       const meta = this.getSessionMetadata();
       const durMin = meta?.loggedInAt ? Math.max(0, Math.round((Date.now() - meta.loggedInAt) / 60000)) : 0;
@@ -560,6 +696,8 @@ class SecureAuthService {
       });
     }
     this.currentUser = null;
+    this._usersCache = null;
+    this.setToken("");
     try {
       localStorage.removeItem(AUTH_SESSION_KEY);
     } catch (e) {}
@@ -589,9 +727,16 @@ class SecureAuthService {
     return !!(this.currentUser && (this.currentUser.role === "ADMIN" || this.currentUser.canViewCaseDetails === true));
   }
 
-  toggleCaseDetailsPermission(username) {
+  async toggleCaseDetailsPermission(username) {
     if (!this.isAdmin()) {
       return { success: false, message: "Chỉ Quản trị viên (Admin CDC) mới có quyền phân quyền xem chi tiết ca bệnh!" };
+    }
+    if (this.serverMode) {
+      const resp = await this.apiFetch(`/api/users/${encodeURIComponent(username)}/case-permission`, {
+        method: "PATCH",
+        body: JSON.stringify({ device: this.getDeviceSummary() })
+      });
+      return resp.data || { success: false, message: "Lỗi máy chủ!" };
     }
     const trimmedUser = (username || "").trim().toLowerCase();
     const users = this.getUsers();
@@ -633,6 +778,29 @@ class SecureAuthService {
     }
     if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123") {
       return { success: false, message: "Mật khẩu mới không được trùng với mật khẩu mặc định!" };
+    }
+
+    if (this.serverMode) {
+      const resp = await this.apiFetch("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ newPassword, device: this.getDeviceSummary() })
+      });
+      const res = resp.data || {};
+      if (resp.ok && res.success) {
+        this.currentUser.mustChangePassword = false;
+        try {
+          const sessionStr = localStorage.getItem(AUTH_SESSION_KEY);
+          if (sessionStr) {
+            const sessionData = JSON.parse(sessionStr);
+            if (sessionData && sessionData.user) {
+              sessionData.user.mustChangePassword = false;
+              localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(sessionData));
+            }
+          }
+        } catch (_) {}
+        window.dispatchEvent(new CustomEvent("auth:change", { detail: { user: this.currentUser } }));
+      }
+      return res.success ? res : { success: false, message: res.message || "Lỗi đổi mật khẩu!" };
     }
 
     const username = this.currentUser.username.toLowerCase();
@@ -696,6 +864,15 @@ class SecureAuthService {
       return { success: false, message: "Vui lòng điền tên đơn vị và chọn địa bàn phụ trách!" };
     }
 
+    if (this.serverMode) {
+      const userRole = (role === "UBND" || role === "TYT") ? role : "TYT";
+      const resp = await this.apiFetch("/api/users", {
+        method: "POST",
+        body: JSON.stringify({ username: trimmedUser, password, name, ward, district, role: userRole, canViewCaseDetails, device: this.getDeviceSummary() })
+      });
+      return resp.data || { success: false, message: "Lỗi tạo tài khoản trên máy chủ!" };
+    }
+
     const users = this.getUsers();
     if (users.some(u => u.username.toLowerCase() === trimmedUser)) {
       return { success: false, message: `Tên đăng nhập "${username}" đã tồn tại trên hệ thống!` };
@@ -728,7 +905,7 @@ class SecureAuthService {
     return { success: true, message: `Đã tạo tài khoản cho "${name}" thành công!`, user: newUser };
   }
 
-  deleteUser(username) {
+  async deleteUser(username) {
     if (!this.isAdmin()) {
       return { success: false, message: "Chỉ Quản trị viên mới có quyền xóa tài khoản!" };
     }
@@ -736,6 +913,14 @@ class SecureAuthService {
     const trimmedUser = (username || "").trim().toLowerCase();
     if (this.currentUser && this.currentUser.username.toLowerCase() === trimmedUser) {
       return { success: false, message: "Không thể tự xóa tài khoản quản trị đang đăng nhập!" };
+    }
+
+    if (this.serverMode) {
+      const resp = await this.apiFetch(`/api/users/${encodeURIComponent(trimmedUser)}`, {
+        method: "DELETE",
+        body: JSON.stringify({ device: this.getDeviceSummary() })
+      });
+      return resp.data || { success: false, message: "Lỗi xóa tài khoản trên máy chủ!" };
     }
 
     let users = this.getUsers();
@@ -760,6 +945,17 @@ class SecureAuthService {
     }
 
     const trimmedUser = (username || "").trim().toLowerCase();
+    if (!newPassword || newPassword.length < 4) {
+      return { success: false, message: "Mật khẩu mới phải có ít nhất 4 ký tự!" };
+    }
+
+    if (this.serverMode) {
+      const resp = await this.apiFetch(`/api/users/${encodeURIComponent(trimmedUser)}/reset-password`, {
+        method: "POST",
+        body: JSON.stringify({ newPassword, device: this.getDeviceSummary() })
+      });
+      return resp.data || { success: false, message: "Lỗi đặt lại mật khẩu trên máy chủ!" };
+    }
     let users = this.getUsers();
     const idx = users.findIndex(u => u.username.toLowerCase() === trimmedUser);
     if (idx === -1) {
@@ -918,7 +1114,7 @@ window.handleLogoutClick = function() {
   }
 };
 
-window.openUsersModal = function() {
+window.openUsersModal = async function() {
   if (!window.authService || !window.authService.isAdmin()) {
     alert("Chỉ Quản trị viên (Admin CDC) mới có quyền quản lý tài khoản!");
     return;
@@ -927,8 +1123,14 @@ window.openUsersModal = function() {
   const modal = document.getElementById("modal-users");
   if (modal) modal.classList.add("active");
 
-  renderUsersTable();
   populateNewWardOptions();
+  if (window.authService.serverMode) {
+    const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+    if (resp.ok && Array.isArray(resp.data?.users)) {
+      window.authService._usersCache = resp.data.users;
+    }
+  }
+  renderUsersTable(document.getElementById("user-search-filter")?.value || "");
 };
 
 window.closeUsersModal = function() {
@@ -941,7 +1143,9 @@ window.renderUsersTable = function(filterQuery = "") {
   const countBadge = document.getElementById("user-count-badge");
   if (!tbody || !window.authService) return;
 
-  const allUsers = window.authService.getUsers();
+  const allUsers = (window.authService.serverMode && Array.isArray(window.authService._usersCache))
+    ? window.authService._usersCache
+    : window.authService.getUsers();
   const q = (filterQuery || "").trim().toLowerCase();
   const users = q
     ? allUsers.filter(u => (u.username || "").toLowerCase().includes(q) || (u.name || "").toLowerCase().includes(q) || (u.ward || "").toLowerCase().includes(q))
@@ -1032,13 +1236,17 @@ window.handleCreateUserSubmit = async function() {
 
   if (res.success) {
     document.getElementById("form-create-user").reset();
+    if (window.authService.serverMode) {
+      const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+      if (resp.ok && Array.isArray(resp.data?.users)) window.authService._usersCache = resp.data.users;
+    }
     const filterVal = document.getElementById("user-search-filter")?.value || "";
     renderUsersTable(filterVal);
   }
 };
 
-window.handleToggleCasePerm = function(username) {
-  const res = window.authService.toggleCaseDetailsPermission(username);
+window.handleToggleCasePerm = async function(username) {
+  const res = await window.authService.toggleCaseDetailsPermission(username);
   const msgBox = document.getElementById("user-mgmt-msg");
   if (msgBox) {
     msgBox.innerText = res.message;
@@ -1047,13 +1255,17 @@ window.handleToggleCasePerm = function(username) {
     msgBox.style.color = res.success ? "#6ee7b7" : "#fca5a5";
     msgBox.style.border = res.success ? "1px solid #10b981" : "1px solid #ef4444";
   }
+  if (window.authService.serverMode) {
+    const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+    if (resp.ok && Array.isArray(resp.data?.users)) window.authService._usersCache = resp.data.users;
+  }
   const filterVal = document.getElementById("user-search-filter")?.value || "";
   renderUsersTable(filterVal);
 };
 
-window.handleDeleteUser = function(username) {
+window.handleDeleteUser = async function(username) {
   if (confirm(`Bạn có chắc chắn muốn xóa tài khoản Trạm Y tế "${username}"?`)) {
-    const res = window.authService.deleteUser(username);
+    const res = await window.authService.deleteUser(username);
     const msgBox = document.getElementById("user-mgmt-msg");
     if (msgBox) {
       msgBox.innerText = res.message;
@@ -1062,7 +1274,11 @@ window.handleDeleteUser = function(username) {
       msgBox.style.color = res.success ? "#6ee7b7" : "#fca5a5";
       msgBox.style.border = res.success ? "1px solid #10b981" : "1px solid #ef4444";
     }
-    renderUsersTable();
+    if (window.authService.serverMode) {
+      const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+      if (resp.ok && Array.isArray(resp.data?.users)) window.authService._usersCache = resp.data.users;
+    }
+    renderUsersTable(document.getElementById("user-search-filter")?.value || "");
   }
 };
 
@@ -1122,7 +1338,11 @@ window.submitResetPassword = async function() {
       userMgmtMsg.style.border = "1px solid #10b981";
       userMgmtMsg.innerText = res.message;
     }
-    renderUsersTable();
+    if (window.authService.serverMode) {
+      const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+      if (resp.ok && Array.isArray(resp.data?.users)) window.authService._usersCache = resp.data.users;
+    }
+    renderUsersTable(document.getElementById("user-search-filter")?.value || "");
   } else {
     if (msgEl) {
       msgEl.style.display = "block";
@@ -1449,23 +1669,59 @@ window.closeAuditLogsModal = function() {
   if (modal) { modal.classList.remove("active"); modal.style.display = "none"; }
 };
 
-window.renderAuditLogsTable = function() {
+window.renderAuditLogsTable = async function() {
   const auth = window.authService;
   const tbody = document.getElementById("audit-logs-tbody");
   const kpiRow = document.getElementById("audit-kpi-row");
   if (!auth || !tbody) return;
 
-  const allLogs = auth.getAuditLogs();
-  const q = (document.getElementById("audit-search-input")?.value || "").trim().toLowerCase();
+  const qRaw = (document.getElementById("audit-search-input")?.value || "").trim();
+  const q = qRaw.toLowerCase();
   const typeFilter = document.getElementById("audit-type-filter")?.value || "ALL";
   const curUser = auth.getCurrentUser();
 
+  let filtered = [];
+  let okCount = 0;
+  let failCount = 0;
+  let totalCount = 0;
+  let serverLabel = "Lưu cục bộ (Trình duyệt)";
+
+  if (auth.serverMode) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:1rem; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> Đang truy vấn PostgreSQL 18...</td></tr>`;
+    const qs = new URLSearchParams({ q: qRaw, type: typeFilter, limit: "200" });
+    const resp = await auth.apiFetch(`/api/audit/logs?${qs.toString()}`, { cache: "no-store" });
+    if (resp.ok && resp.data?.success) {
+      filtered = resp.data.logs || [];
+      okCount = resp.data.summary?.okCount || 0;
+      failCount = resp.data.summary?.failCount || 0;
+      totalCount = resp.data.summary?.totalCount || filtered.length;
+      const activeSess = resp.data.summary?.activeSessions ?? 1;
+      serverLabel = `PostgreSQL 18 • ${activeSess} phiên đang online`;
+    }
+  } else {
+    const allLogs = auth.getAuditLogs();
+    okCount = allLogs.filter(l => l.eventType === "LOGIN_SUCCESS").length;
+    failCount = allLogs.filter(l => l.eventType === "LOGIN_FAILED" || l.eventType === "LOCKOUT").length;
+    totalCount = allLogs.length;
+    filtered = allLogs.filter(item => {
+      if (typeFilter === "LOGIN_FAILED" && item.eventType !== "LOGIN_FAILED" && item.eventType !== "LOCKOUT") return false;
+      else if (typeFilter === "LOGOUT" && item.eventType !== "LOGOUT" && item.eventType !== "SESSION_EXPIRED") return false;
+      else if (typeFilter === "SECURITY_ADMIN" && !["FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
+      else if (typeFilter === "LOGIN_SUCCESS" && item.eventType !== "LOGIN_SUCCESS") return false;
+      else if (typeFilter === "VIEW_ACCESS" && item.eventType !== "VIEW_ACCESS") return false;
+
+      if (q) {
+        const hay = `${item.localTime} ${item.sessionId} ${item.username} ${item.name} ${item.ward} ${item.eventType} ${item.details} ${item.ipAddress || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   if (kpiRow) {
-    const okCount = allLogs.filter(l => l.eventType === "LOGIN_SUCCESS").length;
-    const failCount = allLogs.filter(l => l.eventType === "LOGIN_FAILED" || l.eventType === "LOCKOUT").length;
     kpiRow.innerHTML = `
       <div class="audit-kpi-box">
-        <div class="audit-kpi-lbl">Phiên hiện tại</div>
+        <div class="audit-kpi-lbl">Phiên hiện tại (${serverLabel})</div>
         <div class="audit-kpi-val" style="color:var(--accent-cyan); font-family:'Fira Code', monospace;">${curUser?.sessionId || "--"}</div>
       </div>
       <div class="audit-kpi-box">
@@ -1478,24 +1734,10 @@ window.renderAuditLogsTable = function() {
       </div>
       <div class="audit-kpi-box">
         <div class="audit-kpi-lbl">Tổng bản ghi nhật ký</div>
-        <div class="audit-kpi-val">${allLogs.length}</div>
+        <div class="audit-kpi-val">${totalCount}</div>
       </div>
     `;
   }
-
-  const filtered = allLogs.filter(item => {
-    if (typeFilter === "LOGIN_FAILED" && item.eventType !== "LOGIN_FAILED" && item.eventType !== "LOCKOUT") return false;
-    else if (typeFilter === "LOGOUT" && item.eventType !== "LOGOUT" && item.eventType !== "SESSION_EXPIRED") return false;
-    else if (typeFilter === "SECURITY_ADMIN" && !["FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
-    else if (typeFilter === "LOGIN_SUCCESS" && item.eventType !== "LOGIN_SUCCESS") return false;
-    else if (typeFilter === "VIEW_ACCESS" && item.eventType !== "VIEW_ACCESS") return false;
-
-    if (q) {
-      const hay = `${item.localTime} ${item.sessionId} ${item.username} ${item.name} ${item.ward} ${item.eventType} ${item.details}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Không tìm thấy bản ghi nhật ký phù hợp.</td></tr>`;
@@ -1533,23 +1775,43 @@ window.renderAuditLogsTable = function() {
         <td style="text-align:center;"><span class="audit-status-badge ${stClass}">${l.status}</span></td>
         <td style="font-size:0.7rem;">
           <div>${l.details || "--"}</div>
-          <div style="font-size:0.64rem; color:var(--text-muted);">${l.device || ""}</div>
+          <div style="font-size:0.64rem; color:var(--text-muted);">${l.ipAddress ? `IP: ${l.ipAddress} • ` : ""}${l.device || ""}</div>
         </td>
       </tr>
     `;
   }).join("");
 };
 
-window.exportAuditLogsCsv = function() {
-  if (!window.authService?.isAdmin()) return;
-  const logs = window.authService.getAuditLogs();
+window.exportAuditLogsCsv = async function() {
+  const auth = window.authService;
+  if (!auth?.isAdmin()) return;
+  if (auth.serverMode && auth.getToken()) {
+    try {
+      const res = await fetch("/api/audit/export.csv", {
+        headers: { "Authorization": `Bearer ${auth.getToken()}` }
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `CDC_DaNang_Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
+    } catch (_) {}
+  }
+  const logs = auth.getAuditLogs();
   const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
-  const header = ["Thoi gian", "Ma phien (Watermark)", "Tai khoan", "Don vi", "Vai tro", "Dia ban", "Su kien", "Trang thai", "Chi tiet", "Thiet bi"];
+  const header = ["Thoi gian", "Ma phien (Watermark)", "Tai khoan", "Don vi", "Vai tro", "Dia ban", "Su kien", "Trang thai", "Chi tiet", "IP Truy cap", "Thiet bi"];
   const rows = [header.join(",")];
   logs.forEach(l => {
     rows.push([
       esc(l.localTime), esc(l.sessionId), esc(l.username), esc(l.name),
-      esc(l.role), esc(l.ward), esc(l.eventType), esc(l.status), esc(l.details), esc(l.device)
+      esc(l.role), esc(l.ward), esc(l.eventType), esc(l.status), esc(l.details), esc(l.ipAddress || ""), esc(l.device)
     ].join(","));
   });
   const blob = new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });

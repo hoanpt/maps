@@ -996,7 +996,7 @@
               <button type="button" class="gsn-item" data-sec="sec-clinical" onclick="setGuestSection('sec-clinical')">
                 <i class="fa-solid fa-vial-virus"></i>
                 <div class="gsn-item-text"><b>SXHD nặng &amp; XN</b><small>Biểu đồ nặng &amp; MAC/PL</small></div>
-                <span class="gsn-badge" id="gsn-badge-heavy">107</span>
+                <span class="gsn-badge" id="gsn-badge-heavy">153</span>
               </button>
               <button type="button" class="gsn-item" data-sec="sec-hotspots" onclick="setGuestSection('sec-hotspots')">
                 <i class="fa-solid fa-fire-flame-curved"></i>
@@ -1027,7 +1027,7 @@
               <div class="cdc-live-sync-bar guest-top-sync-bar">
                 <div class="sync-status-indicator">
                   <span class="sync-pulse-dot"></span>
-                  <span id="cdc-sync-status-label">Dữ liệu CDC 2026: Tuần 50 • Nguồn báo cáo dịch tễ hợp nhất</span>
+                  <span id="cdc-sync-status-label">Kỳ báo cáo CDC 2026: Tuần 50 • Đang đồng bộ dữ liệu tuần mới nhất</span>
                 </div>
                 <div class="gsn-sync-actions">
                   <button id="btn-manual-cdc-sync" type="button" class="btn-sync-action" onclick="triggerCdcLiveSync(true)" title="Cập nhật toàn bộ số liệu báo cáo tuần, ca nặng và xét nghiệm mới nhất">
@@ -1092,7 +1092,7 @@
                       <span class="kpi-title">SỐT XUẤT HUYẾT DENGUE</span>
                       <span id="guest-kpi-sxh" class="kpi-number" style="color:#fb923c;">19.360</span>
                       <div class="kpi-sub-line">
-                        <i class="fa-solid fa-arrow-trend-up" style="color:#f97316;"></i> <span id="guest-kpi-sxh-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-sxh">2.239</b> ca
+                        <i class="fa-solid fa-arrow-trend-up" style="color:#f97316;"></i> <span id="guest-kpi-sxh-wk-lbl">Kỳ BC T50</span>: <b id="guest-kpi-w48-sxh">2.183</b> ca
                       </div>
                       <span class="kpi-trend trend-orange" id="guest-kpi-sxh-trend" title="So với cùng kỳ 2025">
                         <i class="fa-solid fa-arrow-trend-up"></i> Tăng 5 lần cùng kỳ 2025
@@ -1108,7 +1108,7 @@
                       <span class="kpi-title">TAY CHÂN MIỆNG (TCM)</span>
                       <span id="guest-kpi-tcm" class="kpi-number" style="color:#fde047;">4.800</span>
                       <div class="kpi-sub-line">
-                        <i class="fa-solid fa-arrow-trend-up" style="color:#f59e0b;"></i> <span id="guest-kpi-tcm-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-tcm">39</b> ca
+                        <i class="fa-solid fa-arrow-trend-up" style="color:#f59e0b;"></i> <span id="guest-kpi-tcm-wk-lbl">Kỳ BC T50</span>: <b id="guest-kpi-w48-tcm">43</b> ca
                       </div>
                       <span class="kpi-trend trend-yellow" id="guest-kpi-tcm-trend" title="So với cùng kỳ 2025">
                         <i class="fa-solid fa-arrow-trend-up"></i> Tăng 2,4 lần cùng kỳ 2025
@@ -1124,7 +1124,7 @@
                       <span class="kpi-title">Ổ DỊCH NHỎ (ODN)</span>
                       <span id="guest-kpi-odn" class="kpi-number" style="color:#f43f5e;">1.105</span>
                       <div class="kpi-sub-line">
-                        <i class="fa-solid fa-circle-exclamation" style="color:#f43f5e;"></i> <span id="guest-kpi-odn-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-odn">61</b> ổ mới (SXH)
+                        <i class="fa-solid fa-circle-exclamation" style="color:#f43f5e;"></i> <span id="guest-kpi-odn-wk-lbl">Kỳ BC T50</span>: <b id="guest-kpi-w48-odn">74</b> ổ mới (SXH)
                       </div>
                       <span class="kpi-trend trend-purple" id="guest-kpi-odn-trend">
                         <i class="fa-solid fa-shield-virus"></i> SXH 1.027 ổ (Tăng 5,5 lần 2025)
@@ -1156,7 +1156,7 @@
                       <span class="kpi-title">TỔNG CA DỊCH BỆNH (2026)</span>
                       <span id="guest-kpi-total" class="kpi-number">24.160</span>
                       <div class="kpi-sub-line">
-                        <i class="fa-solid fa-calendar-check" style="color:var(--accent-cyan);"></i> <span id="guest-kpi-wk-lbl">Tuần 50</span>: <b id="guest-kpi-w48-total">2.278</b> ca
+                        <i class="fa-solid fa-calendar-check" style="color:var(--accent-cyan);"></i> <span id="guest-kpi-wk-lbl">Kỳ BC T50</span>: <b id="guest-kpi-w48-total">2.226</b> ca
                       </div>
                       <span id="guest-kpi-area-desc" class="kpi-trend trend-cyan">
                         <i class="fa-solid fa-map-location-dot"></i> 94 Xã/Phường • 2.866.101 dân
@@ -1212,7 +1212,7 @@
                         <select id="infectious-week-select" class="form-select week-select-compact" onchange="setInfectiousWeek(this.value)" title="Chọn tuần báo cáo">
                         </select>
                         <button type="button" class="btn-week-step" onclick="stepInfectiousWeek(1)" title="Xem tuần sau"><i class="fa-solid fa-chevron-right"></i></button>
-                        <button type="button" id="btn-infectious-latest" class="btn-week-latest active" onclick="setInfectiousWeekLatest()">Mới nhất</button>
+                        <button type="button" id="btn-infectious-latest" class="btn-week-latest active" onclick="setInfectiousWeekLatest()">Tuần mới nhất</button>
                       </div>
                     </div>
                   </div>
@@ -1253,7 +1253,7 @@
                         <div class="panel-tag" id="guest-trend-tag"><i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ SXH (52 TUẦN DỊCH TỄ)</div>
                         <h3 class="panel-title" id="guest-trend-title">Đường Cong Dịch Tễ SXH Năm 2026 vs Ngưỡng Cảnh Báo, Năm 2022 &amp; 2019</h3>
                         <div id="guest-trend-subtitle" style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
-                          Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần 50)
+                          Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ
                         </div>
                       </div>
                       <div class="trend-controls-bar">
@@ -1307,9 +1307,9 @@
                     <div class="panel-header" style="flex-wrap:wrap; gap:0.65rem; align-items:center;">
                       <div>
                         <div class="panel-tag"><i class="fa-solid fa-bed-pulse" style="color:#ef4444;"></i> MỤC 2 BÁO CÁO • CA BỆNH NẶNG (SHEET DS SXHD)</div>
-                        <h3 class="panel-title" id="sxhd-heavy-title">Phân bố số ca SXHD nặng theo tháng tại thành phố Đà Nẵng năm 2026 (n = 107 ca nặng)</h3>
+                        <h3 class="panel-title" id="sxhd-heavy-title">Phân bố số ca SXHD nặng theo tháng tại thành phố Đà Nẵng năm 2026 (n = 153 ca)</h3>
                         <div id="sxhd-heavy-subtitle" style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
-                          Chỉ tính ca tại Đà Nẵng có phân độ SXHD nặng &amp; SXHD nặng (Tử vong) • Gom thời gian theo ngày/tuần khởi phát
+                          Thống kê danh sách ca SXHD tại Đà Nẵng (153 ca, gồm 107 ca phân độ nặng) • Gom theo ngày/tuần khởi phát
                         </div>
                       </div>
                       <div class="view-mode-pills">
@@ -1414,7 +1414,7 @@
                       <div class="hotspot-column-card">
                         <div class="hotspot-col-header">
                           <i class="fa-solid fa-mosquito" style="color:#fb923c;"></i>
-                          <span id="hotspot-col1-title">Top 5 Xã/Phường Ca Mắc Mới Cao Nhất (Tuần 49)</span>
+                          <span id="hotspot-col1-title">Top 5 Xã/Phường Ca Mắc Mới Cao Nhất</span>
                         </div>
                         <div class="hotspot-list" id="hotspot-list-cases"></div>
                       </div>
@@ -1453,7 +1453,7 @@
                             <span class="hotspot-rank" style="background:#ca8a04; color:#fff;">TCM</span>
                             <div class="hotspot-info">
                               <div class="hotspot-name" id="hotspot-tcm-wards">Phường Sơn Trà, Thanh Khê, Ngũ Hành Sơn, Liên Chiểu</div>
-                              <div class="hotspot-metric" id="hotspot-tcm-desc">Tuần 49 ghi nhận 36 ca TCM (-3%) • Tập trung lứa tuổi mầm non</div>
+                              <div class="hotspot-metric" id="hotspot-tcm-desc">Đang cập nhật số liệu TCM theo kỳ báo cáo • Tập trung lứa tuổi mầm non</div>
                             </div>
                           </div>
 
@@ -1477,7 +1477,7 @@
                       <div class="panel-tag"><i class="fa-solid fa-bullseye" style="color:#ef4444;"></i> MỤC I.3 BÁO CÁO DỊCH TỄ • ĐỊA BÀN TRỌNG ĐIỂM THEO TUẦN</div>
                       <h3 class="panel-title">Các Địa Bàn Trọng Điểm Cần Tập Trung Phòng, Chống SXHD Trong Thời Gian Đến</h3>
                       <div id="priority-week-range-desc" style="font-size:0.73rem; color:var(--text-muted); margin-top:2px;">
-                        Khung thời gian: Tuần 50 • Top 20 xã/phường trọng điểm toàn thành phố
+                        Khung thời gian: Kỳ báo cáo hiện tại • Top 20 xã/phường trọng điểm toàn thành phố
                       </div>
                     </div>
                     <div class="priority-controls-bar">
@@ -1486,7 +1486,7 @@
                         <select id="priority-week-select" class="form-select week-select-compact" onchange="setPriorityWeek(this.value)" title="Chọn khung thời gian theo tuần">
                         </select>
                         <button type="button" class="btn-week-step" onclick="stepPriorityWeek(1)" title="Xem tuần sau"><i class="fa-solid fa-chevron-right"></i></button>
-                        <button type="button" id="btn-priority-latest" class="btn-week-latest" onclick="setPriorityWeekLatest()" title="Quay về tuần báo cáo mới nhất">Mới nhất (T50)</button>
+                        <button type="button" id="btn-priority-latest" class="btn-week-latest" onclick="setPriorityWeekLatest()" title="Chuyển tới tuần dữ liệu mới nhất">Tuần mới nhất</button>
                       </div>
                       <div class="priority-sort-pills">
                         <button type="button" class="p-sort-btn active" id="psort-cum" onclick="setPrioritySort('cum')">Tích lũy 2026</button>
@@ -1521,7 +1521,7 @@
                   <div class="panel-header" style="flex-wrap:wrap; gap:0.75rem; align-items:center;">
                     <div>
                       <div class="panel-tag"><i class="fa-solid fa-broom" style="color:#10b981;"></i> MỤC VI BÁO CÁO • TẦN SUẤT RA QUÂN DIỆT LĂNG QUĂNG, BỌ GẬY</div>
-                      <h3 class="panel-title">Chiến Dịch Ra Quân Diệt Lăng Quăng 02 Tuần / Lần Theo Mức Độ Nguy Cơ (<span id="campaign-week-badge">Tuần 50</span>)</h3>
+                      <h3 class="panel-title">Chiến Dịch Ra Quân Diệt Lăng Quăng 02 Tuần / Lần Theo Mức Độ Nguy Cơ (<span id="campaign-week-badge">Kỳ BC hiện tại</span>)</h3>
                       <div style="font-size:0.73rem; color:var(--text-muted); margin-top:2px;">
                         Hiển thị rút gọn nhóm tiêu biểu; bấm xem chi tiết hoặc tìm kiếm để tra cứu đủ <b id="campaign-count-2w">73 xã/phường</b>
                       </div>
@@ -1671,7 +1671,7 @@
                         <i class="fa-solid fa-fire"></i> SXH 4 Tuần gần nhất
                       </button>
                       <button type="button" class="gis-metric-pill" data-overlay="sxh_week" onclick="setHomeGisOverlay('sxh_week')">
-                        <i class="fa-solid fa-calendar-week"></i> SXH Tuần mới nhất
+                        <i class="fa-solid fa-calendar-week"></i> <span id="home-gis-sxh-wk-lbl">SXH Tuần báo cáo</span>
                       </button>
                       <button type="button" class="gis-metric-pill" data-overlay="sxh_cum" onclick="setHomeGisOverlay('sxh_cum')">
                         <i class="fa-solid fa-mosquito"></i> SXH Lũy kế 2026

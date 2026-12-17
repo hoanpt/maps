@@ -1702,18 +1702,31 @@ const cdcMacroService = {
       if (updatedAny) {
         const prevSnap = this.lastPollSnapshot || this.getRealtimeSnapshot();
         this.recalculateMacroFromWards();
+        const macro = window.CDC_2026_MACRO_DATA;
+        const repWk = macro?.currentReportWeek || 50;
+        const ongoingWk = (typeof detectOngoingDataWeek === "function") ? detectOngoingDataWeek(macro) : repWk;
+        if (macro) macro.ongoingWeek = ongoingWk;
+        if (typeof initPriorityWeekSelector === "function") initPriorityWeekSelector();
+        if (typeof initInfectiousWeekSelector === "function") initInfectiousWeekSelector();
         const currSnap = this.getRealtimeSnapshot();
         this.lastPollSnapshot = currSnap;
         this.lastPollDelta = this.computeDelta(prevSnap, currSnap);
         this.lastSyncTime = new Date();
         const timeStr = this.lastSyncTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-        const kpis = window.CDC_2026_MACRO_DATA?.kpis;
-        const wkNum = window.CDC_2026_MACRO_DATA?.currentReportWeek || 49;
+        const kpis = macro?.kpis;
+        const wkNum = repWk;
         if (statusLabel) {
-          statusLabel.innerText = `CDC 2026: Tuần ${wkNum} (${(kpis?.totalCases2026 || 21883).toLocaleString("vi-VN")} ca • ${(kpis?.sxh?.odnTotal || 950).toLocaleString("vi-VN")} ODN SXH) • Cập nhật lúc ${timeStr}`;
+          const baseTxt = `Kỳ BC: Tuần ${wkNum} (${(kpis?.totalCases2026 || 26122).toLocaleString("vi-VN")} ca • ${(kpis?.sxh?.odnTotal || 1100).toLocaleString("vi-VN")} ODN SXH)`;
+          const ongoingTxt = ongoingWk > wkNum
+            ? ` • Tuần mới T${ongoingWk} đang cập nhật${currSnap.ongoingWeek === ongoingWk && currSnap.ongoingTotal > 0 ? ` (${currSnap.ongoingTotal.toLocaleString("vi-VN")} ca)` : ""}`
+            : "";
+          statusLabel.innerText = `${baseTxt}${ongoingTxt} • Lúc ${timeStr}`;
         }
         if (isManual && typeof showNotification === "function") {
-          showNotification("Đã cập nhật thành công số liệu dịch tễ & Ổ dịch nhỏ SXH mới nhất!", "success");
+          const notifMsg = ongoingWk > wkNum
+            ? `Đã đồng bộ Kỳ BC Tuần ${wkNum} & dữ liệu mới Tuần ${ongoingWk} (đang cập nhật)!`
+            : `Đã cập nhật thành công số liệu dịch tễ Tuần ${wkNum} & Ổ dịch nhỏ SXH mới nhất!`;
+          showNotification(notifMsg, "success");
         }
         updateGuestDashboard();
         window.dispatchEvent(new CustomEvent("cdc:data-updated", {
@@ -1722,11 +1735,12 @@ const cdcMacroService = {
       }
     } catch (err) {
       console.warn("Lỗi cập nhật dữ liệu trực tuyến CDC:", err);
+      const fallbackWk = window.CDC_2026_MACRO_DATA?.currentReportWeek || 50;
       if (statusLabel) {
-        statusLabel.innerText = "Dữ liệu CDC 2026 (Tuần 49) • Sẵn sàng chế độ lưu trữ";
+        statusLabel.innerText = `Dữ liệu CDC 2026 (Tuần ${fallbackWk}) • Sẵn sàng chế độ lưu trữ`;
       }
       if (isManual && typeof showNotification === "function") {
-        showNotification("Đang sử dụng số liệu chuẩn lưu trữ từ báo cáo tuần 49 gần nhất.", "info");
+        showNotification(`Đang sử dụng số liệu chuẩn lưu trữ từ báo cáo Tuần ${fallbackWk} gần nhất.`, "info");
       }
     } finally {
       this.isSyncing = false;
@@ -1773,7 +1787,7 @@ const cdcMacroService = {
       if (!targetWard) continue;
       seen.add(wName);
 
-      const maxWeeks = colIndices ? Math.max(50, ...Object.keys(colIndices).map(k => parseInt(k, 10) + 1)) : 50;
+      const maxWeeks = colIndices ? Math.max(52, ...Object.keys(colIndices).map(k => parseInt(k, 10) + 1)) : 52;
       const arr = Array(maxWeeks).fill(0);
       for (let i = 0; i < maxWeeks; i++) {
         const cPos = colIndices ? colIndices[i] : (i + 2);
@@ -1837,8 +1851,14 @@ const cdcMacroService = {
           if (!state.priorityWeek || state.priorityWeek === prevWk || state.priorityWeek === 49) {
             state.priorityWeek = wkNum;
           }
+          if (!state.infectiousWeek || state.infectiousWeek === prevWk || state.infectiousWeek === 49) {
+            state.infectiousWeek = wkNum;
+          }
           if (typeof initPriorityWeekSelector === "function") {
             initPriorityWeekSelector();
+          }
+          if (typeof initInfectiousWeekSelector === "function") {
+            initInfectiousWeekSelector();
           }
           break;
         }
@@ -2420,10 +2440,16 @@ window.setGuestTrendMode = function(mode) {
   const subEl = document.getElementById("guest-trend-subtitle");
 
   if (state.guestTrendMode === "week") {
-    const maxWk = window.CDC_2026_MACRO_DATA?.currentReportWeek || 50;
+    const macro = window.CDC_2026_MACRO_DATA;
+    const maxWk = macro?.currentReportWeek || 50;
+    const ongoingWk = macro?.ongoingWeek || maxWk;
     if (titleEl) titleEl.innerText = "Đường Cong Dịch Tễ SXH Năm 2026 vs Ngưỡng Cảnh Báo, Năm 2022 & 2019";
     if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-chart-line" style="color:#f97316;"></i> ĐƯỜNG CONG DỊCH TỄ SXH (52 TUẦN DỊCH TỄ)';
-    if (subEl) subEl.innerText = `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần ${maxWk})`;
+    if (subEl) {
+      subEl.innerText = ongoingWk > maxWk
+        ? `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Kỳ BC Tuần 1–Tuần ${maxWk} • Tuần ${ongoingWk} đang cập nhật)`
+        : `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần ${maxWk})`;
+    }
   } else {
     if (titleEl) titleEl.innerText = "Đường Cong Dịch Tễ SXH Theo Tháng (2026 vs Ngưỡng Cảnh Báo, 2022 & 2019)";
     if (tagEl) tagEl.innerHTML = '<i class="fa-solid fa-calendar-days" style="color:#0ea5e9;"></i> DIỄN BIẾN SXH THEO 12 THÁNG';
@@ -2892,19 +2918,48 @@ window.setSidebarMapMode = function(mode) {
 // ============================================================================
 // ĐỊA BÀN TRỌNG ĐIỂM THEO TUẦN (MỤC I.3) & CHIẾN DỊCH DIỆT LĂNG QUĂNG (MỤC VI)
 // ============================================================================
+function detectOngoingDataWeek(macro) {
+  const baseWk = Number(macro?.currentReportWeek) || 50;
+  let maxWk = baseWk;
+  const wards = Array.isArray(macro?.wards) ? macro.wards : [];
+  for (let idx = 51; idx >= baseWk; idx--) {
+    let sum = 0;
+    for (let j = 0; j < wards.length; j++) {
+      const w = wards[j];
+      sum += (w.w_sxh?.[idx] || 0) + (w.w_tcm?.[idx] || 0) + (w.w_odn?.[idx] || 0);
+      if (sum > 0) break;
+    }
+    if (sum > 0) {
+      maxWk = Math.max(maxWk, idx + 1);
+      break;
+    }
+  }
+  const d9 = window.CDC_REPORTS_2026_DATA?.weeklyDiseases9 || [];
+  for (let idx = 51; idx >= baseWk; idx--) {
+    if (d9.some(item => (item.weekly2026?.[idx] || 0) > 0)) {
+      maxWk = Math.max(maxWk, idx + 1);
+      break;
+    }
+  }
+  return Math.max(1, Math.min(52, maxWk));
+}
+
 function getLatestPriorityWeek() {
   const macro = window.CDC_2026_MACRO_DATA;
-  const arrLen = (macro && macro.wards && macro.wards[0] && macro.wards[0].w_sxh) ? macro.wards[0].w_sxh.length : 50;
-  return Math.max(1, Math.min(52, Number(macro?.currentReportWeek) || arrLen || 50));
+  return detectOngoingDataWeek(macro);
 }
 
 function updatePriorityLatestButtonState() {
   const btn = document.getElementById("btn-priority-latest");
   if (!btn) return;
+  const macro = window.CDC_2026_MACRO_DATA;
+  const reportWk = Number(macro?.currentReportWeek) || 50;
   const latestWk = getLatestPriorityWeek();
-  btn.innerText = `Mới nhất (T${latestWk})`;
-  btn.title = `Quay về Tuần ${latestWk} báo cáo mới nhất`;
-  btn.classList.toggle("active", Number(state.priorityWeek || latestWk) === latestWk);
+  btn.innerText = latestWk > reportWk ? `Tuần mới (T${latestWk})` : `Mới nhất (T${latestWk})`;
+  btn.title = latestWk > reportWk
+    ? `Chuyển tới Tuần ${latestWk} (tuần mới đang cập nhật)`
+    : `Quay về Tuần ${latestWk} báo cáo mới nhất`;
+  btn.classList.toggle("active", Number(state.priorityWeek || reportWk) === latestWk);
 }
 
 function initPriorityWeekSelector() {
@@ -2913,10 +2968,11 @@ function initPriorityWeekSelector() {
   if (!select || !macro) return;
 
   const ranges = macro.weekRanges || [];
+  const reportWk = Number(macro.currentReportWeek) || 50;
   const latestWk = getLatestPriorityWeek();
   const arrLen = (macro.wards && macro.wards[0] && macro.wards[0].w_sxh) ? macro.wards[0].w_sxh.length : latestWk;
   const maxWk = Math.min(52, Math.max(latestWk, arrLen));
-  const targetWk = Math.max(1, Math.min(maxWk, Number(state.priorityWeek) || latestWk));
+  const targetWk = Math.max(1, Math.min(maxWk, Number(state.priorityWeek) || reportWk));
 
   select.innerHTML = "";
   for (let w = maxWk; w >= 1; w--) {
@@ -2924,7 +2980,10 @@ function initPriorityWeekSelector() {
     const dtText = (rg && rg.from && rg.to) ? ` (${rg.from.substring(0,5)} - ${rg.to.substring(0,5)})` : "";
     const opt = document.createElement("option");
     opt.value = String(w);
-    opt.innerText = `Tuần ${w}${dtText}${w === latestWk ? " • Mới nhất" : ""}`;
+    const tag = w > reportWk
+      ? " • Tuần mới (đang cập nhật)"
+      : (w === reportWk ? " • Kỳ BC gần nhất" : "");
+    opt.innerText = `Tuần ${w}${dtText}${tag}`;
     if (w === targetWk) opt.selected = true;
     select.appendChild(opt);
   }
@@ -3030,7 +3089,8 @@ function renderPriorityWardsTable() {
   const macro = window.CDC_2026_MACRO_DATA;
   if (!tbody || !macro) return;
 
-  const wk = state.priorityWeek || getLatestPriorityWeek();
+  const reportWk = Number(macro.currentReportWeek) || 50;
+  const wk = state.priorityWeek || reportWk;
   const wkSel = document.getElementById("priority-week-select");
   if (wkSel && wkSel.options.length === 0) initPriorityWeekSelector();
   updatePriorityLatestButtonState();
@@ -3038,7 +3098,10 @@ function renderPriorityWardsTable() {
   const rg = ranges.find(r => r.num === wk);
   const dtStr = (rg && rg.from && rg.to) ? `(${rg.from} – ${rg.to})` : "";
   if (descEl) {
-    descEl.innerHTML = `Khung thời gian: <b>Tuần ${wk}</b> ${dtStr} • Top 20 xã/phường nguy cơ cao (diệt lăng quăng <b>01 tuần/lần</b>) • Bấm vào từng dòng để xem trên Bản đồ GIS`;
+    const modeNote = wk > reportWk
+      ? "Tuần mới (đang cập nhật)"
+      : (wk === reportWk ? "Kỳ báo cáo gần nhất" : "Theo dõi lịch sử");
+    descEl.innerHTML = `Khung thời gian: <b>Tuần ${wk}</b> ${dtStr} • <i>${modeNote}</i> • Top 20 xã/phường nguy cơ cao (diệt lăng quăng <b>01 tuần/lần</b>)`;
   }
 
   const allMetrics = getPriorityWardsMetrics(wk);
@@ -3102,11 +3165,12 @@ function renderCampaignMucVI(precomputedMetrics) {
   const wkBadge = document.getElementById("campaign-week-badge");
   if (!box2) return;
 
-  const wk = state.priorityWeek || getLatestPriorityWeek();
+  const reportWk = Number(window.CDC_2026_MACRO_DATA?.currentReportWeek) || 50;
+  const wk = state.priorityWeek || reportWk;
   const wkSel = document.getElementById("priority-week-select");
   if (wkSel && wkSel.options.length === 0) initPriorityWeekSelector();
   updatePriorityLatestButtonState();
-  if (wkBadge) wkBadge.innerText = `Tuần ${wk}`;
+  if (wkBadge) wkBadge.innerText = wk > reportWk ? `Tuần ${wk} • Đang cập nhật` : `Kỳ BC Tuần ${wk}`;
 
   const metrics = precomputedMetrics || getPriorityWardsMetrics(wk);
   const query = normalizeVnSearch(document.getElementById("campaign-search-input")?.value || "");
@@ -3247,10 +3311,14 @@ function updateGuestDashboard() {
     const elDeaths = document.getElementById("guest-kpi-deaths");
 
     const wkNum = macro.currentReportWeek || 50;
+    const ongoingWk = (typeof detectOngoingDataWeek === "function") ? detectOngoingDataWeek(macro) : wkNum;
+    macro.ongoingWeek = ongoingWk;
     ["guest-kpi-wk-lbl", "guest-kpi-sxh-wk-lbl", "guest-kpi-tcm-wk-lbl", "guest-kpi-odn-wk-lbl"].forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.innerText = "Tuần " + wkNum;
+      if (el) el.innerText = `Kỳ BC T${wkNum}`;
     });
+    const gisSxhWkLbl = document.getElementById("home-gis-sxh-wk-lbl");
+    if (gisSxhWkLbl) gisSxhWkLbl.innerText = `SXH Kỳ BC (T${wkNum})`;
 
     const total26 = kpis.totalCases2026 || 24160;
     const sxh26 = kpis.sxh?.total2026 || 19360;
@@ -3284,7 +3352,9 @@ function updateGuestDashboard() {
 
     const trendSub = document.getElementById("guest-trend-subtitle");
     if (trendSub && state.guestTrendMode === "week") {
-      trendSub.innerText = `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần ${wkNum})`;
+      trendSub.innerText = ongoingWk > wkNum
+        ? `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Kỳ BC Tuần 1–Tuần ${wkNum} • Tuần ${ongoingWk} đang cập nhật)`
+        : `Theo dõi riêng ca mắc SXH qua 52 tuần dịch tễ (Tuần 1 đến Tuần ${wkNum})`;
     }
 
     // Cập nhật các nhãn Điểm nóng Tuần hiện tại
@@ -3293,11 +3363,21 @@ function updateGuestDashboard() {
     const odnTotNum = document.getElementById("hotspot-odn-total-num");
     const odnTotDesc = document.getElementById("hotspot-odn-total-desc");
     const odnSxhLeg = document.getElementById("hotspot-odn-sxh-leg");
-    if (tagHot) tagHot.innerHTML = `<i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> GIÁM SÁT TRỌNG ĐIỂM TUẦN ${wkNum} • TOÀN TP &amp; ĐIỂM NÓNG`;
+    const tcmHotDesc = document.getElementById("hotspot-tcm-desc");
+    if (tagHot) tagHot.innerHTML = `<i class="fa-solid fa-fire-flame-curved" style="color:#ef4444;"></i> GIÁM SÁT TRỌNG ĐIỂM KỲ BC TUẦN ${wkNum}${ongoingWk > wkNum ? ` (ĐANG CẬP NHẬT T${ongoingWk})` : ""} • TOÀN TP &amp; ĐIỂM NÓNG`;
     if (col1Hot) col1Hot.innerText = `Top 5 Xã/Phường Ca Mắc Mới Cao Nhất (Tuần ${wkNum})`;
     if (odnTotNum) odnTotNum.innerText = (kpis.odnSummary?.total || 1105).toLocaleString("vi-VN");
     if (odnTotDesc) odnTotDesc.innerHTML = `ổ dịch (SXH: <b>${(kpis.sxh?.odnTotal || 1027).toLocaleString("vi-VN")}</b>, TCM: <b>${kpis.tcm?.odnTotal || 78}</b>)`;
     if (odnSxhLeg) odnSxhLeg.innerHTML = `<span class="dot-sxh"></span> SXH: ${(kpis.sxh?.odnTotal || 1027).toLocaleString("vi-VN")} ổ (${kpis.sxh?.odnRatio2025 || "Tăng 5,5 lần 2025"})`;
+    if (tcmHotDesc) {
+      const tcmThis = (kpis.tcm?.thisWeek ?? 43).toLocaleString("vi-VN");
+      const tcmChg = kpis.tcm?.weekChange || "";
+      let ongoingTcm = 0;
+      if (ongoingWk > wkNum && Array.isArray(macro.wards)) {
+        ongoingTcm = macro.wards.reduce((s, w) => s + ((w.w_tcm && w.w_tcm[ongoingWk - 1]) || 0), 0);
+      }
+      tcmHotDesc.innerText = `Kỳ BC Tuần ${wkNum} ghi nhận ${tcmThis} ca TCM${tcmChg ? ` (${tcmChg})` : ""}${ongoingTcm > 0 ? ` • Tuần ${ongoingWk} đang cập nhật: ${ongoingTcm} ca` : " • Tập trung lứa tuổi mầm non"}`;
+    }
 
     // Cập nhật Biểu đồ Đường cong Dịch tễ
     updateGuestTrendChart(state.guestTrendMode || "week");
@@ -4530,7 +4610,7 @@ function renderHomeGisWardDetail() {
       <div class="hg-detail-top">
         <div>
           <div class="hg-ward-title">Toàn TP Đà Nẵng (${metrics.length} Xã/Phường)</div>
-          <div class="hg-ward-sub">Báo cáo Tuần ${wk} • Đã đồng bộ Google Sheets</div>
+          <div class="hg-ward-sub">Kỳ BC Tuần ${wk}${(window.CDC_2026_MACRO_DATA?.ongoingWeek || wk) > wk ? ` • Tuần ${window.CDC_2026_MACRO_DATA.ongoingWeek} đang cập nhật` : ""} • Đã đồng bộ trực tuyến</div>
         </div>
         <span class="hg-risk-badge hg-risk-1w"><i class="fa-solid fa-layer-group"></i> Đỏ ${p20.length} • Cam ${p2w.length} • Xanh ${pZero.length}</span>
       </div>
@@ -5890,27 +5970,37 @@ window.toggleHomeGisFullscreen = function(forceState) {
 // MỤC 1, 2, 3 BÁO CÁO TUẦN (9 BỆNH, SXHD NẶNG, XÉT NGHIỆM MAC/PL)
 // ============================================================================
 function getLatestInfectiousReportWeek() {
+  const macro = window.CDC_2026_MACRO_DATA;
   const rep = window.CDC_REPORTS_2026_DATA;
-  const macroWk = window.CDC_2026_MACRO_DATA?.currentReportWeek;
-  return macroWk || rep?.defaultReportWeek || 50;
+  const baseWk = macro?.currentReportWeek || rep?.defaultReportWeek || 50;
+  if (typeof detectOngoingDataWeek === "function") {
+    return detectOngoingDataWeek(macro);
+  }
+  return Math.max(baseWk, rep?.ongoingWeek || baseWk);
 }
 
 function initInfectiousWeekSelector() {
   const sel = document.getElementById("infectious-week-select");
   if (!sel) return;
+  const macro = window.CDC_2026_MACRO_DATA;
   const rep = window.CDC_REPORTS_2026_DATA;
-  const maxWk = Math.min(52, Math.max(getLatestInfectiousReportWeek(), rep?.defaultReportWeek || 50));
+  const reportWk = macro?.currentReportWeek || rep?.defaultReportWeek || 50;
+  const latestActiveWk = getLatestInfectiousReportWeek();
+  const maxWk = Math.min(52, Math.max(latestActiveWk, rep?.ongoingWeek || reportWk));
   if (!state.infectiousWeek || state.infectiousWeek > maxWk) {
-    state.infectiousWeek = getLatestInfectiousReportWeek();
+    state.infectiousWeek = reportWk;
   }
-  const ranges = rep?.weekRanges || window.CDC_2026_MACRO_DATA?.weekRanges || [];
+  const ranges = rep?.weekRanges || macro?.weekRanges || [];
   let html = "";
   for (let w = maxWk; w >= 1; w--) {
     const r = ranges.find(x => (x.week || x.num) === w);
-    const lbl = r && r.fromLabel && r.toLabel
-      ? `Tuần ${w} (${r.fromLabel}–${r.toLabel})`
-      : (r && r.from && r.to ? `Tuần ${w} (${r.from}–${r.to})` : `Tuần ${w}`);
-    html += `<option value="${w}" ${w === state.infectiousWeek ? "selected" : ""}>${lbl}</option>`;
+    const dtPart = r && r.fromLabel && r.toLabel
+      ? ` (${r.fromLabel}–${r.toLabel})`
+      : (r && r.from && r.to ? ` (${r.from.substring(0,5)}–${r.to.substring(0,5)})` : "");
+    const tag = w > reportWk
+      ? " • Tuần mới (đang cập nhật)"
+      : (w === reportWk ? " • Kỳ BC gần nhất" : "");
+    html += `<option value="${w}" ${w === state.infectiousWeek ? "selected" : ""}>Tuần ${w}${dtPart}${tag}</option>`;
   }
   sel.innerHTML = html;
 }
@@ -5923,7 +6013,7 @@ window.setInfectiousWeek = function(wk) {
 };
 
 window.stepInfectiousWeek = function(delta) {
-  const maxWk = Math.min(52, Math.max(getLatestInfectiousReportWeek(), window.CDC_REPORTS_2026_DATA?.defaultReportWeek || 50));
+  const maxWk = Math.min(52, Math.max(getLatestInfectiousReportWeek(), window.CDC_REPORTS_2026_DATA?.ongoingWeek || 50));
   const next = Math.max(1, Math.min(maxWk, (state.infectiousWeek || maxWk) + delta));
   window.setInfectiousWeek(next);
 };
@@ -5977,32 +6067,36 @@ function renderInfectiousWeeklySection() {
   const rep = window.CDC_REPORTS_2026_DATA;
   if (!tbody || !rep || !Array.isArray(rep.weeklyDiseases9)) return;
 
+  const reportWk = window.CDC_2026_MACRO_DATA?.currentReportWeek || rep.defaultReportWeek || 50;
   const latestWk = getLatestInfectiousReportWeek();
-  const wk = state.infectiousWeek || latestWk;
+  const wk = state.infectiousWeek || reportWk;
   const wkIdx = Math.max(0, Math.min(51, wk - 1));
   const ranges = rep.weekRanges || [];
   const r = ranges.find(x => x.week === wk);
   const dtStr = (r && r.fromLabel && r.toLabel) ? ` (${r.fromLabel} – ${r.toLabel})` : "";
 
   if (subEl) {
-    subEl.innerHTML = `Số liệu giám sát <b>Tuần ${wk}</b>${dtStr} • Đối chiếu Tuần ${Math.max(1, wk - 1)}, Cộng dồn 2026 và Cùng kỳ năm 2025`;
+    const modeTag = wk > reportWk ? " • Tuần mới (đang cập nhật)" : (wk === reportWk ? " • Kỳ báo cáo gần nhất" : "");
+    subEl.innerHTML = `Số liệu giám sát <b>Tuần ${wk}</b>${dtStr}${modeTag} • Đối chiếu Tuần ${Math.max(1, wk - 1)}, Cộng dồn 2026 và Cùng kỳ năm 2025`;
   }
   if (latestBtn) {
     latestBtn.classList.toggle("active", wk === latestWk);
-    latestBtn.innerText = `Mới nhất (T${latestWk})`;
+    latestBtn.innerText = latestWk > reportWk ? `Tuần mới (T${latestWk})` : `Mới nhất (T${latestWk})`;
   }
 
   tbody.innerHTML = rep.weeklyDiseases9.map(item => {
     const arr = item.weekly2026 || [];
     const currVal = arr[wkIdx] || 0;
     const prevVal = wkIdx > 0 ? (arr[wkIdx - 1] || 0) : 0;
+    const arrSum = arr.reduce((a, b) => a + (b || 0), 0);
     let cumVal = 0;
-    if (wk >= latestWk) {
-      cumVal = item.cumTotal || arr.reduce((a, b) => a + (b || 0), 0);
-    } else {
-      for (let i = 0; i <= wkIdx; i++) cumVal += (arr[i] || 0);
+    for (let i = 0; i <= wkIdx; i++) cumVal += (arr[i] || 0);
+    if (wk >= latestWk && item.cumTotal && item.cumTotal > arrSum) {
+      cumVal = item.cumTotal;
     }
-    const base2025 = item.baseline2025 || 0;
+    const base2025 = (Array.isArray(item.weekly2025) && item.weekly2025.length > wkIdx && item.weekly2025[wkIdx] !== null && item.weekly2025[wkIdx] !== undefined)
+      ? item.weekly2025[wkIdx]
+      : (item.baseline2025 || 0);
     return `
       <tr>
         <td>
@@ -6124,7 +6218,9 @@ function renderSevereSxhdSection() {
   const mode = state.heavyChartMode || "month";
   const unitText = mode === "week" ? "theo tuần khởi phát" : "theo tháng";
   if (titleEl) {
-    titleEl.innerText = `Phân bố số ca SXHD nặng ${unitText} tại thành phố Đà Nẵng năm 2026 (n = ${(heavy.total || 0).toLocaleString("vi-VN")} ca nặng${heavy.deaths ? `, ${heavy.deaths} tử vong` : ""})`;
+    const heavyPart = heavy.heavyCount ? `, ${heavy.heavyCount.toLocaleString("vi-VN")} ghi nhận phân độ nặng` : "";
+    const deathPart = heavy.deaths ? `, ${heavy.deaths} tử vong` : "";
+    titleEl.innerText = `Phân bố số ca SXHD nặng ${unitText} tại thành phố Đà Nẵng năm 2026 (n = ${(heavy.total || 0).toLocaleString("vi-VN")} ca${heavyPart}${deathPart})`;
   }
 
   const ch = state.guestCharts?.sxhdHeavy;
@@ -6312,20 +6408,54 @@ async function syncReportsFromGoogleSheets() {
   };
   const sumS1Matrix = (rows) => {
     const wk = new Array(52).fill(0);
-    rows.slice(3, 96).forEach(r => {
-      if (!r || !r[1] || !r[1].trim()) return;
-      for (let i = 0; i < 52; i++) wk[i] += parseSheetInt(r[2 + i]);
-    });
+    let hdrIdx = 2;
+    let t1Col = 2;
+    for (let idx = 0; idx < Math.min(6, rows.length); idx++) {
+      const up = (rows[idx] || []).map(c => String(c || "").trim().toUpperCase());
+      if (up.includes("T1") && up.includes("T10")) {
+        hdrIdx = idx;
+        t1Col = up.indexOf("T1");
+        break;
+      }
+    }
+    let seenWards = 0;
+    for (let idx = hdrIdx + 1; idx < rows.length; idx++) {
+      const r = rows[idx];
+      if (!r) continue;
+      const c0 = String(r[0] || "").trim().toLowerCase();
+      const c1 = String(r[1] || "").trim();
+      if (c0 === "tổng số" || c0 === "tổng" || c0 === "ttyt khu vực" || c1.toLowerCase().includes("tổng")) {
+        if (seenWards > 15 || c0.startsWith("tổng")) break;
+        continue;
+      }
+      if (!c1) continue;
+      seenWards++;
+      for (let i = 0; i < 52; i++) wk[i] += parseSheetInt(r[t1Col + i]);
+    }
     return wk;
   };
-  const aggS2 = (rows, filterFn, dateColFn) => {
+  const aggS2 = (rows, filterFn, dateColFn, weekFallbackFn = null) => {
+    let startIdx = 1;
+    for (let idx = 0; idx < Math.min(10, rows.length); idx++) {
+      const r = rows[idx] || [];
+      const c0 = String(r[0] || "").trim().toUpperCase();
+      const c1 = String(r[1] || "").trim().toUpperCase();
+      if (c0 === "STT" || c1.startsWith("HỌ TÊN BỆNH NHÂN")) {
+        startIdx = idx + 1;
+      }
+    }
     const wk = new Array(52).fill(0);
     let total = 0;
-    rows.slice(1).forEach(r => {
+    rows.slice(startIdx).forEach(r => {
       const nm = (r[1] || "").trim();
       if (!nm || nm.toUpperCase().startsWith("HỌ TÊN") || !filterFn(r)) return;
       total++;
-      const w = dateToWk(dateColFn(r));
+      const dt = dateColFn(r);
+      let w = dateToWk(dt);
+      if ((!w || (dt && dt.getFullYear() < 2026 && !(w === 1 && dt.getMonth() === 11))) && typeof weekFallbackFn === "function") {
+        const fbW = weekFallbackFn(r);
+        if (fbW >= 1 && fbW <= 52) w = fbW;
+      }
       if (w >= 1 && w <= 52) wk[w - 1]++;
     });
     return { wk, total };
@@ -6370,18 +6500,49 @@ async function syncReportsFromGoogleSheets() {
     changed = true;
   }
   if (results[3].status === "fulfilled") {
-    results[3].value.slice(0, 10).forEach(r => {
+    const t26 = results[3].value;
+    let t1_2025_col = 10;
+    for (let idx = 0; idx < Math.min(4, t26.length); idx++) {
+      const up = (t26[idx] || []).map(c => String(c || "").trim().toUpperCase());
+      if (up.includes("T1") && up.includes("T10")) {
+        t1_2025_col = up.indexOf("T1");
+        break;
+      }
+    }
+    t26.slice(0, 10).forEach(r => {
       const lbl = (r[1] || "").trim().toLowerCase();
-      if (lbl === "ca tcm" && byKey.ca_tcm) byKey.ca_tcm.baseline2025 = parseSheetInt(r[6]) || byKey.ca_tcm.baseline2025;
-      if (lbl === "odn tcm" && byKey.odn_tcm) byKey.odn_tcm.baseline2025 = parseSheetInt(r[6]) || byKey.odn_tcm.baseline2025;
+      if (lbl === "ca tcm" && byKey.ca_tcm) {
+        const b25 = parseSheetInt(r[6]) || byKey.ca_tcm.baseline2025;
+        byKey.ca_tcm.baseline2025 = b25;
+        const arr25 = [];
+        for (let i = 0; i < 52; i++) {
+          const val = (t1_2025_col + i < r.length && String(r[t1_2025_col + i] || "").trim() !== "")
+            ? parseSheetInt(r[t1_2025_col + i]) : b25;
+          arr25.push(val);
+        }
+        byKey.ca_tcm.weekly2025 = arr25;
+        changed = true;
+      }
+      if (lbl === "odn tcm" && byKey.odn_tcm) {
+        const b25 = parseSheetInt(r[6]) || byKey.odn_tcm.baseline2025;
+        byKey.odn_tcm.baseline2025 = b25;
+        const arr25 = [];
+        for (let i = 0; i < 52; i++) {
+          const val = (t1_2025_col + i < r.length && String(r[t1_2025_col + i] || "").trim() !== "")
+            ? parseSheetInt(r[t1_2025_col + i]) : b25;
+          arr25.push(val);
+        }
+        byKey.odn_tcm.weekly2025 = arr25;
+        changed = true;
+      }
     });
   }
   if (results[4].status === "fulfilled" && byKey.dai) {
-    const res = aggS2(results[4].value, r => isDn(r[9]) && isPos(r[31]), r => parseReportDateStr(r[30]));
+    const res = aggS2(results[4].value, r => isDn(r[9]) && isPos(r[31]), r => parseReportDateStr((r[30] || "").trim() ? r[30] : r[32]));
     byKey.dai.weekly2026 = res.wk; byKey.dai.cumTotal = res.total; changed = true;
   }
   if (results[5].status === "fulfilled" && byKey.vnnb) {
-    const res = aggS2(results[5].value, r => isDn(r[8]) && isPos(r[14]), r => parseReportDateStr(r[15]));
+    const res = aggS2(results[5].value, r => isDn(r[8]) && isPos(r[14]), r => parseReportDateStr((r[15] || "").trim() ? r[15] : ((r[12] || "").trim() ? r[12] : r[11])));
     byKey.vnnb.weekly2026 = res.wk; byKey.vnnb.cumTotal = res.total; changed = true;
   }
   if (results[6].status === "fulfilled" && byKey.hoga) {
@@ -6390,12 +6551,13 @@ async function syncReportsFromGoogleSheets() {
   }
   if (results[7].status === "fulfilled") {
     const soiRows = results[7].value;
+    const getTuanBc = (r) => { const w = parseSheetInt(r[24]); return (w >= 1 && w <= 52) ? w : null; };
     if (byKey.spb_nghi_soi) {
-      const rSpb = aggS2(soiRows, r => isDn(r[10]), r => parseReportDateStr(r[16]));
+      const rSpb = aggS2(soiRows, r => isDn(r[10]), r => parseReportDateStr(r[16]), getTuanBc);
       byKey.spb_nghi_soi.weekly2026 = rSpb.wk; byKey.spb_nghi_soi.cumTotal = rSpb.total;
     }
     if (byKey.soi) {
-      const rSoi = aggS2(soiRows, r => isDn(r[10]) && isPos(r[20]), r => parseReportDateStr(r[17]));
+      const rSoi = aggS2(soiRows, r => isDn(r[10]) && isPos(r[20]), r => parseReportDateStr(r[17]), getTuanBc);
       byKey.soi.weekly2026 = rSoi.wk; byKey.soi.cumTotal = rSoi.total;
     }
     changed = true;
@@ -6405,24 +6567,29 @@ async function syncReportsFromGoogleSheets() {
     byKey.mpox.weekly2026 = res.wk; byKey.mpox.cumTotal = res.total; changed = true;
   }
   if (results[9].status === "fulfilled") {
+    const sxhdRows = results[9].value;
+    let sxhdStart = 1;
+    for (let idx = 0; idx < Math.min(5, sxhdRows.length); idx++) {
+      if (String(sxhdRows[idx]?.[0] || "").trim().toUpperCase() === "STT") sxhdStart = idx + 1;
+    }
     const byM = new Array(12).fill(0);
     const byW = new Array(52).fill(0);
-    let tot = 0, deaths = 0;
-    results[9].value.slice(1).forEach(r => {
+    let tot = 0, heavyCount = 0, deaths = 0;
+    sxhdRows.slice(sxhdStart).forEach(r => {
       const nm = (r[1] || "").trim();
-      const pd = String(r[16] || "").toLowerCase();
-      if (!nm || !isDn(r[7]) || (!pd.includes("nặng") && !pd.includes("tử vong"))) return;
-      tot++;
-      if (pd.includes("tử vong")) deaths++;
+      if (!nm || !isDn(r[7])) return;
       const dt = parseReportDateStr(r[9]) || parseReportDateStr(r[8]);
-      if (dt) {
-        byM[dt.getMonth()]++;
-        const w = dateToWk(dt);
-        if (w >= 1 && w <= 52) byW[w - 1]++;
-      }
+      if (!dt) return;
+      tot++;
+      const pd = String(r[16] || "").toLowerCase();
+      if (pd.includes("nặng") || pd.includes("tử vong")) heavyCount++;
+      if (pd.includes("tử vong")) deaths++;
+      byM[dt.getMonth()]++;
+      const w = dateToWk(dt);
+      if (w >= 1 && w <= 52) byW[w - 1]++;
     });
     if (tot > 0) {
-      rep.severeSxhd = { total: tot, deaths, byMonth: byM, byWeek: byW };
+      rep.severeSxhd = { total: tot, heavyCount, deaths, byMonth: byM, byWeek: byW };
       changed = true;
     }
   }

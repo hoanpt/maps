@@ -246,7 +246,46 @@ async function initDatabase(pool) {
     );
   `);
 
-  // Seed 189 tài khoản chuẩn (Admin + 94 TYT + 94 UBND) nếu chưa tồn tại
+async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
+  const preseeded = buildPreseededUsers();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const u of preseeded) {
+      await client.query(
+        `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password, password_changed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
+         ON CONFLICT (username) DO UPDATE SET
+           password_hash = EXCLUDED.password_hash,
+           salt = EXCLUDED.salt,
+           can_view_case_details = EXCLUDED.can_view_case_details,
+           must_change_password = EXCLUDED.must_change_password,
+           password_changed_at = NULL`,
+        [u.username, u.passwordHash, u.salt, u.name, u.role, u.ward, u.district, u.canViewCaseDetails, u.mustChangePassword]
+      );
+    }
+    await client.query("DELETE FROM cdc_login_attempts");
+    if (keepAdminSessionId) {
+      await client.query("UPDATE cdc_sessions SET revoked = TRUE WHERE session_id <> $1", [keepAdminSessionId]);
+    } else {
+      await client.query("UPDATE cdc_sessions SET revoked = TRUE");
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+  return preseeded.length;
+}
+
+  // Seed 189 tài khoản chuẩn (Admin + 94 TYT + 94 UBND) nếu chưa tồn tại (hoặc reset khi bật RESET_ALL_USERS_ON_BOOT=true)
+  if (process.env.RESET_ALL_USERS_ON_BOOT === "true") {
+    await resetAllToDefaultUsers(pool, null);
+    console.log("RESET_ALL_USERS_ON_BOOT=true -> Reset all 189 accounts to defaults.");
+    return;
+  }
   const preseeded = buildPreseededUsers();
   const client = await pool.connect();
   try {
@@ -761,6 +800,33 @@ function createApp(pool, options = {}) {
         device
       });
       res.json({ success: true, message: `Đã xóa tài khoản "${found.rows[0].username}" thành công!` });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  app.post("/api/users/reset-all-defaults", requireAuth, requireAdmin, async (req, res) => {
+    const ip = getClientIp(req);
+    const device = summarizeDevice(req, req.body?.device);
+    try {
+      const count = await resetAllToDefaultUsers(pool, req.authUser.sessionId);
+      await writeAudit({
+        eventType: "PW_RESET",
+        status: "UPDATED",
+        sessionId: req.authUser.sessionId,
+        username: req.authUser.username,
+        name: req.authUser.name,
+        role: req.authUser.role,
+        ward: req.authUser.ward,
+        details: `Admin đặt lại toàn bộ ${count} tài khoản (admin123 / tyt123 / ubnd123) về mặc định`,
+        ipAddress: ip,
+        device
+      });
+      res.json({
+        success: true,
+        count,
+        message: `Đã khôi phục toàn bộ ${count} tài khoản (admin123, tyt123, ubnd123) về mật khẩu & phân quyền mặc định!`
+      });
     } catch (err) {
       res.status(500).json({ success: false, message: err.message });
     }

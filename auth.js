@@ -240,9 +240,15 @@ class SecureAuthService {
 
   getUsers() {
     try {
+      const defaultUsers = buildPreseededUsers();
+      if (localStorage.getItem("CDC_RESET_DEFAULTS_V5_2") !== "1") {
+        this.saveUsers(defaultUsers);
+        localStorage.removeItem(AUTH_ATTEMPTS_KEY);
+        localStorage.setItem("CDC_RESET_DEFAULTS_V5_2", "1");
+        return defaultUsers;
+      }
       let stored = localStorage.getItem(AUTH_STORAGE_KEY);
       let users = stored ? JSON.parse(stored) : null;
-      const defaultUsers = buildPreseededUsers();
 
       // Di chuyển dữ liệu nếu nâng cấp từ V3 lên V4
       if (!users || !Array.isArray(users) || users.length === 0) {
@@ -1280,6 +1286,76 @@ window.handleDeleteUser = async function(username) {
     }
     renderUsersTable(document.getElementById("user-search-filter")?.value || "");
   }
+};
+
+window.handleResetAllUsersDefaults = async function() {
+  if (!window.authService?.isAdmin()) return;
+  if (!confirm("Xác nhận RESET toàn bộ 189 tài khoản (Admin, 94 TYT, 94 UBND) về mật khẩu mặc định (admin123 / tyt123 / ubnd123) và buộc các đơn vị đổi mật khẩu khi đăng nhập lại?")) {
+    return;
+  }
+  let res;
+  if (window.authService.serverMode) {
+    const resp = await window.authService.apiFetch("/api/users/reset-all-defaults", {
+      method: "POST",
+      body: JSON.stringify({ device: window.authService.getDeviceSummary() })
+    });
+    res = resp.data || { success: false, message: "Lỗi kết nối máy chủ!" };
+    if (res.success) {
+      const usersResp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+      if (usersResp.ok && Array.isArray(usersResp.data?.users)) window.authService._usersCache = usersResp.data.users;
+    }
+  } else {
+    const defaults = buildPreseededUsers();
+    window.authService.saveUsers(defaults);
+    localStorage.removeItem(AUTH_ATTEMPTS_KEY);
+    window.authService.recordAuditEvent("PW_RESET", {
+      status: "UPDATED",
+      details: `Reset toàn bộ ${defaults.length} tài khoản về mặc định`
+    });
+    res = { success: true, message: `Đã reset toàn bộ ${defaults.length} tài khoản về mật khẩu mặc định!` };
+  }
+  const msgBox = document.getElementById("user-mgmt-msg");
+  if (msgBox) {
+    msgBox.innerText = res.message;
+    msgBox.style.display = "block";
+    msgBox.style.background = res.success ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.2)";
+    msgBox.style.color = res.success ? "#6ee7b7" : "#fca5a5";
+    msgBox.style.border = res.success ? "1px solid #10b981" : "1px solid #ef4444";
+  }
+  renderUsersTable(document.getElementById("user-search-filter")?.value || "");
+};
+
+window.exportUsersListCsv = function() {
+  if (!window.authService?.isAdmin()) return;
+  const users = (window.authService.serverMode && Array.isArray(window.authService._usersCache))
+    ? window.authService._usersCache
+    : window.authService.getUsers();
+  const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
+  const header = ["STT", "Ten dang nhap", "Mat khau mac dinh", "Ten don vi", "Vai tro", "Dia ban", "Quyen xem ca benh", "Trang thai"];
+  const rows = [header.join(",")];
+  users.forEach((u, idx) => {
+    const defPw = u.role === "ADMIN" ? "admin123" : (u.role === "UBND" ? "ubnd123" : "tyt123");
+    const pwNote = u.mustChangePassword || u.role === "ADMIN" ? defPw : `${defPw} (da doi MK rieng)`;
+    rows.push([
+      idx + 1,
+      esc(u.username),
+      esc(pwNote),
+      esc(u.name),
+      esc(u.role),
+      esc(u.ward === "ALL" ? "Toàn TP Đà Nẵng" : u.ward),
+      esc(u.canViewCaseDetails ? "Xem chi tiết ca bệnh" : "Chỉ xem tổng hợp & ODN SXH"),
+      esc(u.mustChangePassword ? "Chưa đổi pass (mặc định)" : (u.role === "ADMIN" ? "Quản trị" : "Đã kích hoạt"))
+    ].join(","));
+  });
+  const blob = new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `CDC_DaNang_Danh_Sach_Tai_Khoan_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 window.openResetPasswordModal = function(username) {

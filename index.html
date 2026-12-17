@@ -2229,9 +2229,17 @@
         <div id="user-mgmt-msg" style="display:none; padding:0.5rem 0.75rem; border-radius:6px; font-size:0.75rem; margin-bottom:0.75rem;"></div>
 
         <!-- DANH SÁCH TÀI KHOẢN HIỆN CÓ -->
-        <div style="font-size:0.78rem; font-weight:700; color:var(--text-main); margin-bottom:0.45rem; display:flex; justify-content:space-between; align-items:center;">
+        <div style="font-size:0.78rem; font-weight:700; color:var(--text-main); margin-bottom:0.45rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem;">
           <span>DANH SÁCH TÀI KHOẢN &amp; PHÂN QUYỀN (ADMIN / TYT / UBND):</span>
-          <span id="user-count-badge" class="badge-disease badge-cum" style="font-size:0.65rem;">0 tài khoản</span>
+          <div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap;">
+            <span id="user-count-badge" class="badge-disease badge-cum" style="font-size:0.65rem;">0 tài khoản</span>
+            <button type="button" class="btn-secondary" onclick="exportUsersListCsv()" style="font-size:0.66rem; padding:0.22rem 0.5rem; border-color:rgba(16,185,129,0.45); color:#34d399;">
+              <i class="fa-solid fa-file-excel"></i> Xuất DS CSV
+            </button>
+            <button type="button" class="btn-secondary" onclick="handleResetAllUsersDefaults()" style="font-size:0.66rem; padding:0.22rem 0.5rem; border-color:rgba(245,158,11,0.45); color:#fbbf24;" title="Đưa toàn bộ 189 tài khoản về mật khẩu mặc định ban đầu">
+              <i class="fa-solid fa-rotate-left"></i> Reset Tất Cả Về Mặc Định
+            </button>
+          </div>
         </div>
 
         <!-- Ô TÌM KIẾM TÀI KHOẢN NHANH -->

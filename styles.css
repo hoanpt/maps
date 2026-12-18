@@ -1018,6 +1018,11 @@ body {
   border: 1px solid #f87171;
 }
 
+.avatar-syt {
+  background: linear-gradient(135deg, #7c3aed, #2563eb);
+  border: 1px solid #a78bfa;
+}
+
 .avatar-tyt {
   background: linear-gradient(135deg, #0ea5e9, #10b981);
   border: 1px solid #38bdf8;
@@ -6368,9 +6373,9 @@ body.auth-locked #auth-gate-overlay {
 }
 .auth-gate-card {
   width: 100%;
-  max-width: 470px;
+  max-width: 520px;
   border-radius: 18px;
-  padding: 1.65rem 1.75rem 1.45rem;
+  padding: 1.55rem 1.7rem 1.35rem;
   background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.35);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
@@ -6445,6 +6450,119 @@ body.auth-locked #auth-gate-overlay {
   cursor: pointer;
   padding: 0.25rem;
 }
+.auth-gate-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 0.45rem;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 11px;
+  padding: 0.3rem;
+  margin-bottom: 0.95rem;
+}
+[data-theme="light"] .auth-gate-tabs {
+  background: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+.auth-gate-tab-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 0.52rem 0.65rem;
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: #94a3b8;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  transition: all 0.2s ease;
+}
+[data-theme="light"] .auth-gate-tab-btn {
+  color: #475569;
+}
+.auth-gate-tab-btn.active {
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.32);
+}
+.auth-gate-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+  margin-bottom: 0.7rem;
+}
+@media (max-width: 540px) {
+  .auth-gate-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.auth-gate-preview-box {
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  border-radius: 9px;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  margin-bottom: 0.85rem;
+}
+[data-theme="light"] .auth-gate-preview-box {
+  background: #f0f9ff;
+  border-color: rgba(2, 132, 199, 0.4);
+  color: #0f172a;
+}
+.auth-gate-preview-box code {
+  font-family: "Fira Code", monospace;
+  color: #38bdf8;
+  font-weight: 800;
+  font-size: 0.8rem;
+}
+[data-theme="light"] .auth-gate-preview-box code {
+  color: #0369a1;
+}
+.user-role-badge.role-syt {
+  background: rgba(139, 92, 246, 0.22);
+  color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.5);
+}
+[data-theme="light"] .user-role-badge.role-syt {
+  background: rgba(139, 92, 246, 0.14);
+  color: #5b21b6;
+  border-color: rgba(124, 58, 237, 0.38);
+}
+[data-theme="light"] #user-profile-box {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: rgba(14, 165, 233, 0.32) !important;
+}
+[data-theme="light"] #user-profile-box .user-name {
+  color: #0f172a !important;
+}
+[data-theme="light"] #user-session-id-pill {
+  color: #047857 !important;
+}
+.btn-action-email {
+  border-radius: 6px;
+  padding: 0.22rem 0.48rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  background: rgba(14, 165, 233, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.btn-action-reset {
+  white-space: nowrap;
+}
+[data-theme="light"] .btn-action-email {
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.12);
+}
+
 .auth-gate-footer-sec {
   margin-top: 1rem;
   padding-top: 0.75rem;
@@ -6456,7 +6574,120 @@ body.auth-locked #auth-gate-overlay {
   color: #94a3b8;
   text-align: center;
 }
-[data-theme="light"] .auth-gate-footer-sec {
+[data-theme="light"] .auth-gate-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 0.45rem;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 11px;
+  padding: 0.3rem;
+  margin-bottom: 0.95rem;
+}
+[data-theme="light"] .auth-gate-tabs {
+  background: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+.auth-gate-tab-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 0.52rem 0.65rem;
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: #94a3b8;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  transition: all 0.2s ease;
+}
+[data-theme="light"] .auth-gate-tab-btn {
+  color: #475569;
+}
+.auth-gate-tab-btn.active {
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.32);
+}
+.auth-gate-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+  margin-bottom: 0.7rem;
+}
+@media (max-width: 540px) {
+  .auth-gate-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.auth-gate-preview-box {
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px dashed rgba(56, 189, 248, 0.45);
+  border-radius: 9px;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+  margin-bottom: 0.85rem;
+}
+[data-theme="light"] .auth-gate-preview-box {
+  background: #f0f9ff;
+  border-color: rgba(2, 132, 199, 0.4);
+  color: #0f172a;
+}
+.auth-gate-preview-box code {
+  font-family: "Fira Code", monospace;
+  color: #38bdf8;
+  font-weight: 800;
+  font-size: 0.8rem;
+}
+[data-theme="light"] .auth-gate-preview-box code {
+  color: #0369a1;
+}
+.user-role-badge.role-syt {
+  background: rgba(139, 92, 246, 0.22);
+  color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.5);
+}
+[data-theme="light"] .user-role-badge.role-syt {
+  background: rgba(139, 92, 246, 0.14);
+  color: #5b21b6;
+  border-color: rgba(124, 58, 237, 0.38);
+}
+[data-theme="light"] #user-profile-box {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: rgba(14, 165, 233, 0.32) !important;
+}
+[data-theme="light"] #user-profile-box .user-name {
+  color: #0f172a !important;
+}
+[data-theme="light"] #user-session-id-pill {
+  color: #047857 !important;
+}
+.btn-action-email {
+  border-radius: 6px;
+  padding: 0.22rem 0.48rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  background: rgba(14, 165, 233, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.btn-action-reset {
+  white-space: nowrap;
+}
+[data-theme="light"] .btn-action-email {
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.12);
+}
+
+.auth-gate-footer-sec {
   color: #475569;
 }
 

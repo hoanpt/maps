@@ -101,12 +101,22 @@ function getUBNDUsername(ward) {
 window.getTYTUsername = getTYTUsername;
 window.getUBNDUsername = getUBNDUsername;
 
-// TỰ ĐỘNG KHỞI TẠO CƠ SỞ DỮ LIỆU TÀI KHOẢN (1 ADMIN CDC + 94 TRẠM Y TẾ + 94 UBND XÃ/PHƯỜNG)
+// TỰ ĐỘNG KHỞI TẠO CƠ SỞ DỮ LIỆU TÀI KHOẢN (1 ADMIN CDC + 1 SYT + 94 TRẠM Y TẾ + 94 UBND XÃ/PHƯỜNG)
 // Phân quyền mặc định:
 //   - admin: admin123 (Xem toàn TP + Xem chi tiết ca bệnh + Quản trị phân quyền)
+//   - syt:   syt123   (Sở Y tế TP. Đà Nẵng — Quyền ngang cấp CDC, xem toàn TP & quản trị phân quyền)
 //   - 94 TYT (tyt_<tenxa>): tyt123 (Chỉ xem Ổ dịch nhỏ SXH trên địa bàn để xử lý, ẩn chi tiết ca bệnh)
 //   - 94 UBND (ubnd_<tenxa>): ubnd123 (Chỉ xem Ổ dịch nhỏ SXH trên địa bàn để chỉ đạo xử lý, ẩn chi tiết ca bệnh)
 function buildPreseededUsers() {
+  const hashFn = (typeof window !== "undefined" && typeof window.sha256 === "function")
+    ? window.sha256
+    : (str) => {
+        let h = 0;
+        for (let i = 0; i < str.length; i++) h = ((h << 5) - h) + str.charCodeAt(i) | 0;
+        return Math.abs(h).toString(16).padStart(32, "0");
+      };
+
+  const sytSalt = hashFn("SALT_CDC_syt").substring(0, 32);
   const users = [
     {
       username: "admin",
@@ -118,17 +128,23 @@ function buildPreseededUsers() {
       district: "Toàn thành phố",
       canViewCaseDetails: true,
       mustChangePassword: false,
+      registrationStatus: "ACTIVE",
       createdAt: "2026-11-23T08:42:40.066Z"
+    },
+    {
+      username: "syt",
+      passwordHash: hashFn("syt123:" + sytSalt),
+      salt: sytSalt,
+      name: "Sở Y Tế TP. Đà Nẵng (SYT)",
+      role: "SYT",
+      ward: "ALL",
+      district: "Toàn thành phố",
+      canViewCaseDetails: true,
+      mustChangePassword: false,
+      registrationStatus: "ACTIVE",
+      createdAt: "2026-12-18T00:00:00.000Z"
     }
   ];
-
-  const hashFn = (typeof window !== "undefined" && typeof window.sha256 === "function")
-    ? window.sha256
-    : (str) => {
-        let h = 0;
-        for (let i = 0; i < str.length; i++) h = ((h << 5) - h) + str.charCodeAt(i) | 0;
-        return Math.abs(h).toString(16).padStart(32, "0");
-      };
 
   DANANG_WARDS_LIST.forEach(ward => {
     const tytUser = getTYTUsername(ward);
@@ -274,7 +290,7 @@ class SecureAuthService {
         return defaultUsers;
       }
 
-      // Đảm bảo tất cả 94 TYT + 94 UBND + Admin luôn có mặt trong CSDL
+      // Đảm bảo tất cả 94 TYT + 94 UBND + Admin CDC + SYT luôn có mặt trong CSDL
       let modified = false;
       defaultUsers.forEach(defUser => {
         const idx = users.findIndex(u => u.username.toLowerCase() === defUser.username.toLowerCase());
@@ -287,7 +303,11 @@ class SecureAuthService {
             modified = true;
           }
           if (users[idx].canViewCaseDetails === undefined) {
-            users[idx].canViewCaseDetails = (users[idx].role === "ADMIN");
+            users[idx].canViewCaseDetails = (users[idx].role === "ADMIN" || users[idx].role === "SYT");
+            modified = true;
+          }
+          if (!users[idx].registrationStatus) {
+            users[idx].registrationStatus = (users[idx].role === "ADMIN" || users[idx].role === "SYT") ? "ACTIVE" : "UNCLAIMED";
             modified = true;
           }
         }
@@ -638,7 +658,7 @@ class SecureAuthService {
       role: user.role,
       ward: user.ward,
       district: user.district || "",
-      canViewCaseDetails: user.role === "ADMIN" ? true : !!user.canViewCaseDetails,
+      canViewCaseDetails: (user.role === "ADMIN" || user.role === "SYT") ? true : !!user.canViewCaseDetails,
       mustChangePassword: !!user.mustChangePassword,
       sessionId,
       loggedInAt: now
@@ -718,19 +738,129 @@ class SecureAuthService {
   }
 
   isAdmin() {
-    return this.currentUser && this.currentUser.role === "ADMIN";
+    return !!(this.currentUser && (this.currentUser.role === "ADMIN" || this.currentUser.role === "SYT"));
+  }
+
+  isSYT() {
+    return !!(this.currentUser && this.currentUser.role === "SYT");
   }
 
   isTYT() {
-    return this.currentUser && this.currentUser.role === "TYT";
+    return !!(this.currentUser && this.currentUser.role === "TYT");
   }
 
   isUBND() {
-    return this.currentUser && this.currentUser.role === "UBND";
+    return !!(this.currentUser && this.currentUser.role === "UBND");
   }
 
   canViewCaseDetails() {
-    return !!(this.currentUser && (this.currentUser.role === "ADMIN" || this.currentUser.canViewCaseDetails === true));
+    return !!(this.currentUser && (this.currentUser.role === "ADMIN" || this.currentUser.role === "SYT" || this.currentUser.canViewCaseDetails === true));
+  }
+
+  async registerUnitAccount({ ward, district, role, fullName, phone, email }) {
+    if (this.readyPromise) {
+      await this.readyPromise.catch(() => false);
+    }
+    const cleanWard = String(ward || "").trim();
+    const cleanDistrict = String(district || "").trim();
+    const cleanRole = String(role || "").trim().toUpperCase();
+    const cleanName = String(fullName || "").trim();
+    const cleanPhone = String(phone || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+
+    if (!DANANG_WARDS_LIST.includes(cleanWard)) {
+      return { success: false, message: "Vui lòng chọn đúng Xã / Phường / Đặc khu thuộc TP. Đà Nẵng!" };
+    }
+    if (!["TYT", "UBND"].includes(cleanRole)) {
+      return { success: false, message: "Vui lòng chọn cấp đơn vị là Trạm Y tế (TYT) hoặc UBND!" };
+    }
+    if (cleanName.length < 2) {
+      return { success: false, message: "Vui lòng nhập họ tên cán bộ phụ trách (tối thiểu 2 ký tự)!" };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      return { success: false, message: "Địa chỉ Email nhận tài khoản không hợp lệ!" };
+    }
+
+    if (this.serverMode) {
+      try {
+        const resp = await this.apiFetch("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            ward: cleanWard,
+            district: cleanDistrict,
+            role: cleanRole,
+            fullName: cleanName,
+            phone: cleanPhone,
+            email: cleanEmail,
+            device: this.getDeviceSummary()
+          })
+        });
+        const data = resp.data || {};
+        return Object.assign({ success: false, status: resp.status }, data);
+      } catch (err) {
+        return { success: false, message: "Không thể kết nối máy chủ đăng ký: " + (err.message || "") };
+      }
+    }
+
+    const targetUsername = cleanRole === "UBND" ? getUBNDUsername(cleanWard) : getTYTUsername(cleanWard);
+    const users = this.getUsers();
+    const idx = users.findIndex(u => u.username.toLowerCase() === targetUsername.toLowerCase());
+    if (idx === -1) {
+      return { success: false, message: `Không tìm thấy tài khoản "${targetUsername}" trong hệ thống!` };
+    }
+    if (String(users[idx].registrationStatus || "").toUpperCase() === "ACTIVE") {
+      return {
+        success: false,
+        message: `Tài khoản @${targetUsername} đã được đăng ký trước đó. Vui lòng liên hệ CDC Đà Nẵng nếu cần cấp lại!`
+      };
+    }
+
+    users[idx].email = cleanEmail;
+    users[idx].registeredBy = cleanName;
+    users[idx].registeredPhone = cleanPhone;
+    users[idx].registeredAt = new Date().toISOString();
+    users[idx].registrationStatus = "PENDING_SMTP";
+    if (cleanDistrict) users[idx].district = cleanDistrict;
+    this.saveUsers(users);
+    this.recordAuditEvent("USER_REGISTER", {
+      status: "PENDING_SMTP",
+      username: users[idx].username,
+      name: users[idx].name,
+      role: users[idx].role,
+      ward: users[idx].ward,
+      details: `Đăng ký ngoại tuyến @${users[idx].username} (${cleanName} • ${cleanEmail}) — chưa kết nối API/SMTP`
+    });
+    return {
+      success: true,
+      emailSent: false,
+      smtpConfigured: false,
+      pendingAdmin: true,
+      username: users[idx].username,
+      unitName: users[idx].name,
+      maskedEmail: cleanEmail,
+      message: `Đã lưu thông tin đăng ký ${users[idx].name} (${users[idx].username}). Lưu ý: Máy chủ API/SMTP chưa kết nối trong chế độ trình duyệt tĩnh nên chưa gửi Email thực tế.`
+    };
+  }
+
+  async resendUnitCredentials(username, emailOverride = "") {
+    if (!this.isAdmin()) {
+      return { success: false, message: "Chỉ Quản trị viên CDC / Sở Y Tế mới có quyền cấp lại thông tin đăng nhập!" };
+    }
+    const trimmedUser = String(username || "").trim().toLowerCase();
+    if (this.serverMode) {
+      const resp = await this.apiFetch(`/api/users/${encodeURIComponent(trimmedUser)}/resend-credentials`, {
+        method: "POST",
+        body: JSON.stringify({
+          email: String(emailOverride || "").trim().toLowerCase(),
+          device: this.getDeviceSummary()
+        })
+      });
+      return resp.data || { success: false, message: "Lỗi máy chủ!" };
+    }
+    return {
+      success: false,
+      message: "Chức năng gửi Email tự động chỉ hoạt động khi kết nối máy chủ Backend PostgreSQL + SMTP!"
+    };
   }
 
   async toggleCaseDetailsPermission(username) {
@@ -750,8 +880,8 @@ class SecureAuthService {
     if (idx === -1) {
       return { success: false, message: `Không tìm thấy tài khoản "${username}"!` };
     }
-    if (users[idx].role === "ADMIN") {
-      return { success: false, message: "Tài khoản Admin mặc định có toàn quyền xem chi tiết ca bệnh!" };
+    if (users[idx].role === "ADMIN" || users[idx].role === "SYT") {
+      return { success: false, message: "Tài khoản CDC / Sở Y Tế (SYT) mặc định có toàn quyền xem chi tiết ca bệnh!" };
     }
     users[idx].canViewCaseDetails = !users[idx].canViewCaseDetails;
     this.saveUsers(users);
@@ -782,7 +912,7 @@ class SecureAuthService {
     if (!newPassword || newPassword.length < 6) {
       return { success: false, message: "Mật khẩu mới phải có ít nhất 6 ký tự!" };
     }
-    if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123") {
+    if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123" || newPassword === "syt123") {
       return { success: false, message: "Mật khẩu mới không được trùng với mật khẩu mặc định!" };
     }
 
@@ -848,7 +978,7 @@ class SecureAuthService {
 
   getUserScopeWard() {
     if (!this.currentUser) return null;
-    if (this.currentUser.role === "ADMIN") return "ALL";
+    if (this.currentUser.role === "ADMIN" || this.currentUser.role === "SYT") return "ALL";
     return this.currentUser.ward;
   }
 
@@ -871,10 +1001,10 @@ class SecureAuthService {
     }
 
     if (this.serverMode) {
-      const userRole = (role === "UBND" || role === "TYT") ? role : "TYT";
+      const userRole = (role === "UBND" || role === "TYT" || role === "SYT") ? role : "TYT";
       const resp = await this.apiFetch("/api/users", {
         method: "POST",
-        body: JSON.stringify({ username: trimmedUser, password, name, ward, district, role: userRole, canViewCaseDetails, device: this.getDeviceSummary() })
+        body: JSON.stringify({ username: trimmedUser, password, name, ward, district, role: userRole, canViewCaseDetails: userRole === "SYT" ? true : canViewCaseDetails, device: this.getDeviceSummary() })
       });
       return resp.data || { success: false, message: "Lỗi tạo tài khoản trên máy chủ!" };
     }
@@ -886,7 +1016,7 @@ class SecureAuthService {
 
     const salt = await generateSalt();
     const passwordHash = await hashPassword(password, salt);
-    const userRole = (role === "UBND" || role === "TYT") ? role : "TYT";
+    const userRole = (role === "UBND" || role === "TYT" || role === "SYT") ? role : "TYT";
 
     const newUser = {
       username: trimmedUser,
@@ -896,8 +1026,9 @@ class SecureAuthService {
       role: userRole,
       ward: ward.trim(),
       district: district ? district.trim() : "",
-      canViewCaseDetails: !!canViewCaseDetails,
+      canViewCaseDetails: userRole === "SYT" ? true : !!canViewCaseDetails,
       mustChangePassword: true,
+      registrationStatus: userRole === "SYT" ? "ACTIVE" : "UNCLAIMED",
       createdAt: new Date().toISOString()
     };
 
@@ -930,12 +1061,14 @@ class SecureAuthService {
     }
 
     let users = this.getUsers();
-    const initialLen = users.length;
-    users = users.filter(u => u.username.toLowerCase() !== trimmedUser);
-
-    if (users.length === initialLen) {
+    const victim = users.find(u => u.username.toLowerCase() === trimmedUser);
+    if (!victim) {
       return { success: false, message: "Không tìm thấy tài khoản cần xóa!" };
     }
+    if (victim.role === "ADMIN" || victim.role === "SYT") {
+      return { success: false, message: "Không thể xóa tài khoản Quản trị viên CDC / Sở Y Tế (SYT) gốc!" };
+    }
+    users = users.filter(u => u.username.toLowerCase() !== trimmedUser);
 
     this.saveUsers(users);
     this.recordAuditEvent("USER_DELETED", {
@@ -1154,7 +1287,12 @@ window.renderUsersTable = function(filterQuery = "") {
     : window.authService.getUsers();
   const q = (filterQuery || "").trim().toLowerCase();
   const users = q
-    ? allUsers.filter(u => (u.username || "").toLowerCase().includes(q) || (u.name || "").toLowerCase().includes(q) || (u.ward || "").toLowerCase().includes(q))
+    ? allUsers.filter(u =>
+        (u.username || "").toLowerCase().includes(q) ||
+        (u.name || "").toLowerCase().includes(q) ||
+        (u.ward || "").toLowerCase().includes(q) ||
+        (u.email || "").toLowerCase().includes(q)
+      )
     : allUsers;
 
   if (countBadge) countBadge.innerText = `${users.length} / ${allUsers.length} tài khoản`;
@@ -1162,24 +1300,33 @@ window.renderUsersTable = function(filterQuery = "") {
   tbody.innerHTML = "";
   users.forEach(u => {
     const tr = document.createElement("tr");
-    const isRootAdmin = u.role === "ADMIN";
+    const isRootCityAdmin = (u.role === "ADMIN" || u.role === "SYT");
     const roleLabel = u.role === "ADMIN"
       ? '<span class="user-role-badge role-admin">ADMIN CDC</span>'
-      : (u.role === "UBND"
-          ? '<span class="user-role-badge role-ubnd" style="background:rgba(14,165,233,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.4);">UBND XÃ/PHƯỜNG</span>'
-          : '<span class="user-role-badge role-tyt">TRẠM Y TẾ</span>');
+      : (u.role === "SYT"
+          ? '<span class="user-role-badge role-syt">SỞ Y TẾ (SYT)</span>'
+          : (u.role === "UBND"
+              ? '<span class="user-role-badge role-ubnd" style="background:rgba(14,165,233,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.4);">UBND XÃ/PHƯỜNG</span>'
+              : '<span class="user-role-badge role-tyt">TRẠM Y TẾ</span>'));
 
-    const statusBadge = isRootAdmin
+    const regStat = String(u.registrationStatus || "").toUpperCase();
+    const emailNote = u.email
+      ? `<div style="font-size:0.64rem; color:var(--accent-cyan); margin-top:0.2rem; word-break:break-all;"><i class="fa-solid fa-envelope"></i> ${u.email}</div>`
+      : "";
+    const statusBadge = isRootCityAdmin
       ? '<span style="color:#94a3b8; font-size:0.68rem;">Toàn quyền</span>'
-      : (u.mustChangePassword
-          ? '<span style="background:rgba(245, 158, 11, 0.15); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-clock-rotate-left"></i> Chưa đổi pass</span>'
-          : '<span style="background:rgba(16, 185, 129, 0.15); color:#34d399; border:1px solid rgba(16, 185, 129, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>'
-        );
+      : (regStat === "PENDING_SMTP"
+          ? `<span style="background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-paper-plane"></i> Chờ cấp Email</span>${emailNote}`
+          : (u.mustChangePassword
+              ? `<span style="background:rgba(245, 158, 11, 0.15); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-clock-rotate-left"></i> ${regStat === "ACTIVE" ? "Đã gửi Email (chờ đổi MK)" : "Chưa đăng ký / mặc định"}</span>${emailNote}`
+              : `<span style="background:rgba(16, 185, 129, 0.15); color:#34d399; border:1px solid rgba(16, 185, 129, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>${emailNote}`
+            ));
 
-    const casePermBtn = isRootAdmin
+    const casePermBtn = isRootCityAdmin
       ? '<span style="color:#34d399; font-size:0.65rem; font-weight:600;"><i class="fa-solid fa-check-double"></i> Mặc định</span>'
       : `<button type="button" onclick="handleToggleCasePerm('${u.username}')" title="Cấp hoặc thu hồi quyền xem chi tiết ca bệnh cá nhân" style="cursor:pointer; border-radius:9999px; font-size:0.65rem; font-weight:600; padding:0.18rem 0.5rem; white-space:nowrap; border:1px solid ${u.canViewCaseDetails ? "rgba(16,185,129,0.5)" : "rgba(100,116,139,0.4)"}; background:${u.canViewCaseDetails ? "rgba(16,185,129,0.18)" : "rgba(100,116,139,0.15)"}; color:${u.canViewCaseDetails ? "#34d399" : "#94a3b8"};">${u.canViewCaseDetails ? '<i class="fa-solid fa-eye"></i> Xem ca bệnh' : '<i class="fa-solid fa-eye-slash"></i> Chỉ xem ODN'}</button>`;
 
+    const safeEmailAttr = String(u.email || "").replace(/'/g, "");
     tr.innerHTML = `
       <td><b>${u.username}</b></td>
       <td>${u.name}</td>
@@ -1188,11 +1335,14 @@ window.renderUsersTable = function(filterQuery = "") {
       <td style="text-align:center;">${casePermBtn}</td>
       <td style="text-align:center;">${statusBadge}</td>
       <td style="text-align:center;">
-        ${isRootAdmin 
+        ${isRootCityAdmin 
           ? '<span style="color:var(--text-dim); font-size:0.65rem;">Cố định</span>' 
           : `
             <div style="display:inline-flex; gap:0.35rem; align-items:center; justify-content:center;">
-              <button type="button" class="btn-action-reset" onclick="openResetPasswordModal('${u.username}')" title="Đặt lại mật khẩu cho đơn vị">
+              <button type="button" class="btn-action-email" onclick="handleResendUnitCredentials('${u.username}', '${safeEmailAttr}')" title="Cấp mật khẩu tạm mới & gửi về Email đơn vị">
+                <i class="fa-solid fa-envelope-circle-check"></i> Gửi Email
+              </button>
+              <button type="button" class="btn-action-reset" onclick="openResetPasswordModal('${u.username}')" title="Đặt lại mật khẩu thủ công">
                 <i class="fa-solid fa-key"></i> Đổi pass
               </button>
               <button type="button" class="btn-action-del" onclick="handleDeleteUser('${u.username}')" title="Xóa tài khoản">
@@ -1290,7 +1440,7 @@ window.handleDeleteUser = async function(username) {
 
 window.handleResetAllUsersDefaults = async function() {
   if (!window.authService?.isAdmin()) return;
-  if (!confirm("Xác nhận RESET toàn bộ 189 tài khoản (Admin, 94 TYT, 94 UBND) về mật khẩu mặc định (admin123 / tyt123 / ubnd123) và buộc các đơn vị đổi mật khẩu khi đăng nhập lại?")) {
+  if (!confirm("Xác nhận RESET toàn bộ 190 tài khoản (Admin, SYT, 94 TYT, 94 UBND) về mật khẩu mặc định (admin123 / syt123 / tyt123 / ubnd123) và buộc các đơn vị đổi mật khẩu khi đăng nhập lại?")) {
     return;
   }
   let res;
@@ -1331,11 +1481,12 @@ window.exportUsersListCsv = function() {
     ? window.authService._usersCache
     : window.authService.getUsers();
   const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
-  const header = ["STT", "Ten dang nhap", "Mat khau mac dinh", "Ten don vi", "Vai tro", "Dia ban", "Quyen xem ca benh", "Trang thai"];
+  const header = ["STT", "Ten dang nhap", "Mat khau mac dinh", "Ten don vi", "Vai tro", "Dia ban", "Quyen xem ca benh", "Email dang ky", "Trang thai"];
   const rows = [header.join(",")];
   users.forEach((u, idx) => {
-    const defPw = u.role === "ADMIN" ? "admin123" : (u.role === "UBND" ? "ubnd123" : "tyt123");
-    const pwNote = u.mustChangePassword || u.role === "ADMIN" ? defPw : `${defPw} (da doi MK rieng)`;
+    const defPw = u.role === "ADMIN" ? "admin123" : (u.role === "SYT" ? "syt123" : (u.role === "UBND" ? "ubnd123" : "tyt123"));
+    const isCity = (u.role === "ADMIN" || u.role === "SYT");
+    const pwNote = u.mustChangePassword || isCity ? defPw : `${defPw} (da doi MK rieng)`;
     rows.push([
       idx + 1,
       esc(u.username),
@@ -1344,7 +1495,8 @@ window.exportUsersListCsv = function() {
       esc(u.role),
       esc(u.ward === "ALL" ? "Toàn TP Đà Nẵng" : u.ward),
       esc(u.canViewCaseDetails ? "Xem chi tiết ca bệnh" : "Chỉ xem tổng hợp & ODN SXH"),
-      esc(u.mustChangePassword ? "Chưa đổi pass (mặc định)" : (u.role === "ADMIN" ? "Quản trị" : "Đã kích hoạt"))
+      esc(u.email || ""),
+      esc(u.mustChangePassword ? "Chưa đổi pass (mặc định)" : (isCity ? "Quản trị" : "Đã kích hoạt"))
     ].join(","));
   });
   const blob = new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
@@ -1493,7 +1645,7 @@ window.submitForceChangePassword = async function() {
     return;
   }
 
-  if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123") {
+  if (newPassword === "tyt123" || newPassword === "ubnd123" || newPassword === "admin123" || newPassword === "syt123") {
     if (msgEl) {
       msgEl.style.display = "block";
       msgEl.style.background = "rgba(239, 68, 68, 0.2)";
@@ -1578,7 +1730,7 @@ window.cdcWatermark = {
     overlay.style.backgroundImage = this.buildSvgOverlayUri(user, timeStr, isLight);
     this._guardBusy = false;
 
-    const roleText = user.role === "ADMIN" ? "ADMIN CDC" : (user.role === "UBND" ? "UBND XÃ/PHƯỜNG" : "TRẠM Y TẾ");
+    const roleText = user.role === "ADMIN" ? "ADMIN CDC" : (user.role === "SYT" ? "SỞ Y TẾ (SYT)" : (user.role === "UBND" ? "UBND XÃ/PHƯỜNG" : "TRẠM Y TẾ"));
     const wardText = user.ward === "ALL" ? "Toàn TP Đà Nẵng" : user.ward;
     const sid = user.sessionId || "SID-000000";
 
@@ -1687,6 +1839,185 @@ window.toggleGatePasswordVisibility = function() {
   if (icon) icon.className = isPw ? "fa-solid fa-eye-slash" : "fa-solid fa-eye";
 };
 
+window.switchAuthGateTab = function(tabName) {
+  const isReg = tabName === "register";
+  const tabLogin = document.getElementById("auth-tab-login");
+  const tabReg = document.getElementById("auth-tab-register");
+  const formLogin = document.getElementById("form-gate-login");
+  const formReg = document.getElementById("form-gate-register");
+  const errLogin = document.getElementById("gate-error-msg");
+  const errReg = document.getElementById("reg-error-msg");
+  const okReg = document.getElementById("reg-success-msg");
+
+  if (tabLogin) tabLogin.classList.toggle("active", !isReg);
+  if (tabReg) tabReg.classList.toggle("active", isReg);
+  if (formLogin) formLogin.style.display = isReg ? "none" : "block";
+  if (formReg) formReg.style.display = isReg ? "block" : "none";
+  if (errLogin) errLogin.style.display = "none";
+  if (errReg) errReg.style.display = "none";
+  if (okReg) okReg.style.display = "none";
+
+  if (isReg && typeof window.initRegistrationForm === "function") {
+    window.initRegistrationForm();
+  }
+};
+
+window.getWardDistrictMap = function() {
+  const map = {};
+  const wards = window.CDC_2026_MACRO_DATA && Array.isArray(window.CDC_2026_MACRO_DATA.wards)
+    ? window.CDC_2026_MACRO_DATA.wards
+    : [];
+  wards.forEach((w) => {
+    if (w && w.ward && w.district) map[w.ward] = w.district;
+  });
+  if (!map["Đặc khu Hoàng Sa"]) map["Đặc khu Hoàng Sa"] = "Hoàng Sa";
+  return map;
+};
+
+window.initRegistrationForm = function() {
+  const districtEl = document.getElementById("reg-district");
+  const wardEl = document.getElementById("reg-ward");
+  if (!districtEl || !wardEl) return;
+
+  const districtMap = window.getWardDistrictMap();
+  const prevDistrict = districtEl.value;
+  if (districtEl.options.length <= 1) {
+    const districts = Array.from(new Set(DANANG_WARDS_LIST.map((w) => districtMap[w] || "Khác"))).sort((a, b) => a.localeCompare(b, "vi"));
+    districtEl.innerHTML = '<option value="ALL">-- Tất cả khu vực (94 Xã / Phường) --</option>';
+    districts.forEach((d) => {
+      const opt = document.createElement("option");
+      opt.value = d;
+      opt.innerText = d;
+      districtEl.appendChild(opt);
+    });
+    if (prevDistrict) districtEl.value = prevDistrict;
+  }
+
+  window.filterRegisterWardsByDistrict();
+};
+
+window.filterRegisterWardsByDistrict = function() {
+  const districtEl = document.getElementById("reg-district");
+  const wardEl = document.getElementById("reg-ward");
+  if (!wardEl) return;
+  const chosenDistrict = districtEl ? districtEl.value : "ALL";
+  const prevWard = wardEl.value;
+  const districtMap = window.getWardDistrictMap();
+
+  const list = chosenDistrict && chosenDistrict !== "ALL"
+    ? DANANG_WARDS_LIST.filter((w) => (districtMap[w] || "Khác") === chosenDistrict)
+    : DANANG_WARDS_LIST;
+
+  wardEl.innerHTML = '<option value="">-- Chọn Xã / Phường / Đặc khu --</option>';
+  list.forEach((w) => {
+    const opt = document.createElement("option");
+    opt.value = w;
+    opt.innerText = `${w}${chosenDistrict === "ALL" && districtMap[w] ? " (" + districtMap[w] + ")" : ""}`;
+    wardEl.appendChild(opt);
+  });
+  if (prevWard && list.includes(prevWard)) {
+    wardEl.value = prevWard;
+  }
+  window.updateRegisterAccountPreview();
+};
+
+window.updateRegisterAccountPreview = function() {
+  const ward = document.getElementById("reg-ward")?.value || "";
+  const role = document.getElementById("reg-role")?.value || "TYT";
+  const box = document.getElementById("reg-account-preview");
+  if (!box) return;
+  if (!ward) {
+    box.innerHTML = `<i class="fa-solid fa-circle-info"></i> Chọn khu vực, Xã/Phường và cấp đơn vị (TYT / UBND) để xem mã tài khoản sẽ được cấp.`;
+    return;
+  }
+  const uname = role === "UBND" ? getUBNDUsername(ward) : getTYTUsername(ward);
+  const roleName = role === "UBND" ? `UBND ${ward}` : `Trạm Y Tế ${ward}`;
+  box.innerHTML = `<i class="fa-solid fa-id-badge" style="color:var(--accent-cyan);"></i> Tài khoản đơn vị sẽ kích hoạt: <code>${uname}</code> • <b>${roleName}</b>`;
+};
+
+window.handleGateRegisterSubmit = async function() {
+  const ward = document.getElementById("reg-ward")?.value || "";
+  const districtSelect = document.getElementById("reg-district")?.value || "";
+  const role = document.getElementById("reg-role")?.value || "TYT";
+  const fullName = document.getElementById("reg-fullname")?.value.trim() || "";
+  const phone = document.getElementById("reg-phone")?.value.trim() || "";
+  const email = document.getElementById("reg-email")?.value.trim() || "";
+  const errBox = document.getElementById("reg-error-msg");
+  const okBox = document.getElementById("reg-success-msg");
+  const btn = document.getElementById("btn-gate-register");
+
+  if (errBox) errBox.style.display = "none";
+  if (okBox) okBox.style.display = "none";
+
+  const districtMap = window.getWardDistrictMap();
+  const district = districtSelect && districtSelect !== "ALL" ? districtSelect : (districtMap[ward] || "");
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý & gửi Email...`;
+  }
+
+  try {
+    const res = await window.authService.registerUnitAccount({ ward, district, role, fullName, phone, email });
+    if (res.success) {
+      if (okBox) {
+        okBox.innerHTML = `
+          <div><i class="fa-solid fa-circle-check"></i> ${res.message}</div>
+          <div style="margin-top:0.45rem; font-size:0.74rem;">
+            Tài khoản: <code>${res.username}</code> &nbsp;|&nbsp;
+            <button type="button" onclick="switchAuthGateTab('login')" style="background:none; border:none; color:inherit; text-decoration:underline; cursor:pointer; font-weight:700; padding:0;">Quay lại Đăng Nhập</button>
+          </div>
+        `;
+        okBox.style.display = "block";
+      }
+      const gateUser = document.getElementById("gate-username");
+      if (gateUser && res.username) gateUser.value = res.username;
+      const formReg = document.getElementById("form-gate-register");
+      if (formReg) formReg.reset();
+      window.filterRegisterWardsByDistrict();
+    } else if (errBox) {
+      errBox.innerText = res.message || "Không thể đăng ký tài khoản!";
+      errBox.style.display = "block";
+    }
+  } catch (err) {
+    if (errBox) {
+      errBox.innerText = "Lỗi đăng ký: " + (err.message || "Vui lòng thử lại!");
+      errBox.style.display = "block";
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Đăng Ký & Gửi Thông Tin Về Email`;
+    }
+  }
+};
+
+window.handleResendUnitCredentials = async function(username, currentEmail = "") {
+  if (!window.authService?.isAdmin()) return;
+  const emailPrompt = prompt(
+    `Nhập địa chỉ Email nhận thông tin đăng nhập cho tài khoản "${username}" (hệ thống sẽ tạo mật khẩu tạm mới):`,
+    currentEmail || ""
+  );
+  if (emailPrompt === null) return;
+  const res = await window.authService.resendUnitCredentials(username, emailPrompt);
+  const msgBox = document.getElementById("user-mgmt-msg");
+  if (msgBox) {
+    msgBox.innerText = res.message || "Hoàn tất thao tác!";
+    msgBox.style.display = "block";
+    msgBox.style.background = res.success ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.2)";
+    msgBox.style.color = res.success ? "#6ee7b7" : "#fca5a5";
+    msgBox.style.border = res.success ? "1px solid #10b981" : "1px solid #ef4444";
+  }
+  if (res.success && !res.emailSent && res.tempPassword) {
+    alert(`Máy chủ chưa cấu hình SMTP gửi Email tự động.\n\nThông tin cấp cho đơn vị:\n• Tài khoản: ${res.username}\n• Mật khẩu tạm: ${res.tempPassword}\n\nVui lòng gửi thông tin này cho cán bộ đơn vị (sẽ yêu cầu đổi MK khi đăng nhập).`);
+  }
+  if (window.authService.serverMode) {
+    const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+    if (resp.ok && Array.isArray(resp.data?.users)) window.authService._usersCache = resp.data.users;
+  }
+  renderUsersTable(document.getElementById("user-search-filter")?.value || "");
+};
+
 window.openMySessionModal = function() {
   const auth = window.authService;
   const user = auth?.getCurrentUser();
@@ -1694,7 +2025,11 @@ window.openMySessionModal = function() {
   const meta = auth.getSessionMetadata();
   const body = document.getElementById("my-session-modal-body");
   if (body) {
-    const roleLabel = user.role === "ADMIN" ? "Quản trị viên CDC (Toàn TP)" : (user.role === "UBND" ? "UBND Xã/Phường" : "Trạm Y tế Xã/Phường");
+    const roleLabel = user.role === "ADMIN"
+      ? "Quản trị viên CDC (Toàn TP)"
+      : (user.role === "SYT"
+          ? "Sở Y Tế TP. Đà Nẵng (SYT - Toàn TP)"
+          : (user.role === "UBND" ? "UBND Xã/Phường" : "Trạm Y tế Xã/Phường"));
     const loginStr = auth.formatLocalDateTime(meta?.loggedInAt || user.loggedInAt || Date.now());
     const expStr = meta?.expiresAt ? auth.formatLocalDateTime(meta.expiresAt) : "--";
     body.innerHTML = `
@@ -1782,7 +2117,7 @@ window.renderAuditLogsTable = async function() {
     filtered = allLogs.filter(item => {
       if (typeFilter === "LOGIN_FAILED" && item.eventType !== "LOGIN_FAILED" && item.eventType !== "LOCKOUT") return false;
       else if (typeFilter === "LOGOUT" && item.eventType !== "LOGOUT" && item.eventType !== "SESSION_EXPIRED") return false;
-      else if (typeFilter === "SECURITY_ADMIN" && !["FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
+      else if (typeFilter === "SECURITY_ADMIN" && !["USER_REGISTER", "FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
       else if (typeFilter === "LOGIN_SUCCESS" && item.eventType !== "LOGIN_SUCCESS") return false;
       else if (typeFilter === "VIEW_ACCESS" && item.eventType !== "VIEW_ACCESS") return false;
 
@@ -1826,6 +2161,7 @@ window.renderAuditLogsTable = async function() {
     LOCKOUT: "Khóa tạm thời",
     LOGOUT: "Đăng xuất",
     SESSION_EXPIRED: "Hết phiên",
+    USER_REGISTER: "Đăng ký đơn vị",
     FORCE_PW_CHANGE: "Đổi MK lần đầu",
     PW_RESET: "Đặt lại MK",
     USER_CREATED: "Tạo tài khoản",
@@ -1959,14 +2295,15 @@ window.updateAuthUI = function() {
     const roleBadge = document.getElementById("user-display-role");
     const avatarBadge = document.getElementById("user-avatar-badge");
 
-    if (user.role === "ADMIN") {
+    if (user.role === "ADMIN" || user.role === "SYT") {
+      const isSyt = user.role === "SYT";
       if (roleBadge) {
-        roleBadge.innerText = "ADMIN (TOÀN TP)";
-        roleBadge.className = "user-role-badge role-admin";
+        roleBadge.innerText = isSyt ? "SYT (TOÀN TP)" : "ADMIN (TOÀN TP)";
+        roleBadge.className = isSyt ? "user-role-badge role-syt" : "user-role-badge role-admin";
       }
       if (avatarBadge) {
-        avatarBadge.className = "user-avatar avatar-admin";
-        avatarBadge.innerHTML = `<i class="fa-solid fa-user-shield"></i>`;
+        avatarBadge.className = isSyt ? "user-avatar avatar-syt" : "user-avatar avatar-admin";
+        avatarBadge.innerHTML = isSyt ? `<i class="fa-solid fa-building-shield"></i>` : `<i class="fa-solid fa-user-shield"></i>`;
       }
       if (btnManage) btnManage.style.display = "flex";
       if (btnAuditLogs) btnAuditLogs.style.display = "flex";
@@ -1976,8 +2313,10 @@ window.updateAuthUI = function() {
 
       if (scopeBanner) {
         scopeBanner.className = "scope-alert-card scope-admin";
-        if (scopeIcon) scopeIcon.className = "fa-solid fa-shield-halved";
-        if (scopeTitle) scopeTitle.innerText = "CHẾ ĐỘ QUẢN TRỊ VIÊN CDC (TOÀN THÀNH PHỐ)";
+        if (scopeIcon) scopeIcon.className = isSyt ? "fa-solid fa-building-shield" : "fa-solid fa-shield-halved";
+        if (scopeTitle) scopeTitle.innerText = isSyt
+          ? "CHẾ ĐỘ SỞ Y TẾ TP. ĐÀ NẴNG — SYT (NGANG CẤP CDC • TOÀN THÀNH PHỐ)"
+          : "CHẾ ĐỘ QUẢN TRỊ VIÊN CDC (TOÀN THÀNH PHỐ)";
         if (scopeDesc) scopeDesc.innerText = "Toàn quyền truy cập cả thành phố: Xem Ổ dịch nhỏ SXH (ODN), Chi tiết ca bệnh cá nhân, quản lý tài khoản & nhật ký truy vết.";
       }
     } else {

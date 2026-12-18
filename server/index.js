@@ -1,16 +1,63 @@
 /**
  * ============================================================================
  * CDC ĐÀ NẴNG - BACKEND API & POSTGRESQL 18 PERSISTENCE
- * Quản lý xác thực JWT, 189 tài khoản (Admin/TYT/UBND) & Nhật ký truy vết tập trung
+ * Quản lý xác thực JWT, 190 tài khoản (Admin CDC / SYT / 94 TYT / 94 UBND),
+ * Đăng ký đơn vị qua Email (SMTP) & Nhật ký truy vết tập trung
  * ============================================================================
  */
 const crypto = require("crypto");
 const express = require("express");
 const { Pool } = require("pg");
+const nodemailer = require("nodemailer");
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const REGISTER_WINDOW_MS = 15 * 60 * 1000;
+const REGISTER_MAX_PER_IP = 20;
+const ADMIN_ROLES = new Set(["ADMIN", "SYT"]);
+
+function isAdminRole(role) {
+  return ADMIN_ROLES.has(String(role || "").toUpperCase());
+}
+
+function generateTempPassword() {
+  return "Cdc@" + crypto.randomBytes(3).toString("hex").toUpperCase();
+}
+
+function maskEmail(email) {
+  const parts = String(email || "").trim().split("@");
+  if (parts.length !== 2) return "***";
+  const local = parts[0];
+  const domain = parts[1];
+  const shown = local.length <= 2 ? local[0] || "*" : local.slice(0, 2);
+  return `${shown}***@${domain}`;
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function createMailTransporter(options = {}) {
+  if (options.mailTransporter) return options.mailTransporter;
+  const host = String(process.env.SMTP_HOST || "").trim();
+  if (!host) return null;
+  const port = parseInt(process.env.SMTP_PORT || "587", 10);
+  const secure = String(process.env.SMTP_SECURE || "").toLowerCase() === "true" || port === 465;
+  const user = String(process.env.SMTP_USER || "").trim();
+  const pass = String(process.env.SMTP_PASS || "").trim();
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: user ? { user, pass } : undefined
+  });
+}
 
 const DANANG_WARDS_LIST = [
   "Phường Ngũ Hành Sơn", "Phường Thanh Khê", "Phường An Khê", "Phường Hòa Khánh", "Phường Sơn Trà",
@@ -57,6 +104,7 @@ function normalizeWardSlug(ward) {
 }
 
 function buildPreseededUsers() {
+  const sytSalt = sha256Hex("SALT_CDC_syt").substring(0, 32);
   const users = [
     {
       username: "admin",
@@ -67,7 +115,20 @@ function buildPreseededUsers() {
       ward: "ALL",
       district: "Toàn thành phố",
       canViewCaseDetails: true,
-      mustChangePassword: false
+      mustChangePassword: false,
+      registrationStatus: "ACTIVE"
+    },
+    {
+      username: "syt",
+      passwordHash: sha256Hex(`syt123:${sytSalt}`),
+      salt: sytSalt,
+      name: "Sở Y Tế TP. Đà Nẵng (SYT)",
+      role: "SYT",
+      ward: "ALL",
+      district: "Toàn thành phố",
+      canViewCaseDetails: true,
+      mustChangePassword: false,
+      registrationStatus: "ACTIVE"
     }
   ];
 
@@ -84,7 +145,8 @@ function buildPreseededUsers() {
       ward,
       district: ward,
       canViewCaseDetails: false,
-      mustChangePassword: true
+      mustChangePassword: true,
+      registrationStatus: "UNCLAIMED"
     });
 
     const ubndUser = `ubnd_${slug}`;
@@ -98,7 +160,8 @@ function buildPreseededUsers() {
       ward,
       district: ward,
       canViewCaseDetails: false,
-      mustChangePassword: true
+      mustChangePassword: true,
+      registrationStatus: "UNCLAIMED"
     });
   });
 
@@ -192,9 +255,23 @@ async function initDatabase(pool) {
       district TEXT NOT NULL DEFAULT '',
       can_view_case_details BOOLEAN NOT NULL DEFAULT FALSE,
       must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
+      email TEXT,
+      registered_by TEXT NOT NULL DEFAULT '',
+      registered_phone TEXT NOT NULL DEFAULT '',
+      registered_at TIMESTAMPTZ,
+      registration_status TEXT NOT NULL DEFAULT 'UNCLAIMED',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       password_changed_at TIMESTAMPTZ
     );
+  `);
+
+  // Idempotent migration cho bảng cdc_users đã tồn tại từ bản trước
+  await pool.query(`
+    ALTER TABLE cdc_users ADD COLUMN IF NOT EXISTS email TEXT;
+    ALTER TABLE cdc_users ADD COLUMN IF NOT EXISTS registered_by TEXT NOT NULL DEFAULT '';
+    ALTER TABLE cdc_users ADD COLUMN IF NOT EXISTS registered_phone TEXT NOT NULL DEFAULT '';
+    ALTER TABLE cdc_users ADD COLUMN IF NOT EXISTS registered_at TIMESTAMPTZ;
+    ALTER TABLE cdc_users ADD COLUMN IF NOT EXISTS registration_status TEXT NOT NULL DEFAULT 'UNCLAIMED';
   `);
 
   await pool.query(`
@@ -253,15 +330,22 @@ async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
     await client.query("BEGIN");
     for (const u of preseeded) {
       await client.query(
-        `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password, password_changed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
+        `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password, registration_status, email, registered_by, registered_phone, registered_at, password_changed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, '', '', NULL, NULL)
          ON CONFLICT (username) DO UPDATE SET
            password_hash = EXCLUDED.password_hash,
            salt = EXCLUDED.salt,
+           name = EXCLUDED.name,
+           role = EXCLUDED.role,
            can_view_case_details = EXCLUDED.can_view_case_details,
            must_change_password = EXCLUDED.must_change_password,
+           registration_status = EXCLUDED.registration_status,
+           email = NULL,
+           registered_by = '',
+           registered_phone = '',
+           registered_at = NULL,
            password_changed_at = NULL`,
-        [u.username, u.passwordHash, u.salt, u.name, u.role, u.ward, u.district, u.canViewCaseDetails, u.mustChangePassword]
+        [u.username, u.passwordHash, u.salt, u.name, u.role, u.ward, u.district, u.canViewCaseDetails, u.mustChangePassword, u.registrationStatus]
       );
     }
     await client.query("DELETE FROM cdc_login_attempts");
@@ -280,10 +364,10 @@ async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
   return preseeded.length;
 }
 
-  // Seed 189 tài khoản chuẩn (Admin + 94 TYT + 94 UBND) nếu chưa tồn tại (hoặc reset khi bật RESET_ALL_USERS_ON_BOOT=true)
+  // Seed 190 tài khoản chuẩn (Admin CDC + SYT + 94 TYT + 94 UBND) nếu chưa tồn tại (hoặc reset khi bật RESET_ALL_USERS_ON_BOOT=true)
   if (process.env.RESET_ALL_USERS_ON_BOOT === "true") {
     await resetAllToDefaultUsers(pool, null);
-    console.log("RESET_ALL_USERS_ON_BOOT=true -> Reset all 189 accounts to defaults.");
+    console.log("RESET_ALL_USERS_ON_BOOT=true -> Reset all 190 accounts to defaults.");
     return;
   }
   const preseeded = buildPreseededUsers();
@@ -292,12 +376,13 @@ async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
     await client.query("BEGIN");
     for (const u of preseeded) {
       await client.query(
-        `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password, registration_status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (username) DO NOTHING`,
-        [u.username, u.passwordHash, u.salt, u.name, u.role, u.ward, u.district, u.canViewCaseDetails, u.mustChangePassword]
+        [u.username, u.passwordHash, u.salt, u.name, u.role, u.ward, u.district, u.canViewCaseDetails, u.mustChangePassword, u.registrationStatus]
       );
     }
+    await client.query("UPDATE cdc_users SET registration_status = 'ACTIVE' WHERE role IN ('ADMIN', 'SYT') AND registration_status <> 'ACTIVE'");
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
@@ -309,9 +394,61 @@ async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
 
 function createApp(pool, options = {}) {
   const jwtSecret = options.jwtSecret || process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex");
+  const mailTransporter = createMailTransporter(options);
+  const registerRateMap = new Map();
   const app = express();
   app.set("trust proxy", true);
   app.use(express.json({ limit: "256kb" }));
+
+  function isSmtpConfigured() {
+    return !!mailTransporter;
+  }
+
+  async function sendUnitCredentialsEmail({ to, unitName, username, tempPassword, role, ward, fullName, publicUrl, isResend = false }) {
+    if (!mailTransporter) return { sent: false, smtpConfigured: false };
+    const from = String(process.env.SMTP_FROM || process.env.SMTP_USER || "noreply@cdcdanang.vn").trim();
+    const roleLabel = role === "UBND" ? "UBND Xã/Phường" : "Trạm Y tế (TYT)";
+    const appUrl = String(publicUrl || process.env.APP_PUBLIC_URL || "").trim();
+    const subject = isResend
+      ? `[CDC Đà Nẵng] Cấp lại thông tin đăng nhập ${username} (${unitName})`
+      : `[CDC Đà Nẵng] Kích hoạt tài khoản Giám sát Dịch tễ — ${unitName}`;
+    const safeUrlHtml = appUrl
+      ? `<p style="margin:12px 0 0;">Truy cập hệ thống tại: <a href="${escapeHtml(appUrl)}" style="color:#0284c7;font-weight:600;">${escapeHtml(appUrl)}</a></p>`
+      : "";
+    const html = `
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#ffffff;color:#0f172a;">
+        <div style="background:linear-gradient(135deg,#0f172a,#0369a1);color:#ffffff;padding:20px 24px;">
+          <div style="font-size:12px;letter-spacing:0.8px;text-transform:uppercase;opacity:0.85;">Trung Tâm Kiểm Soát Bệnh Tật TP. Đà Nẵng</div>
+          <h2 style="margin:6px 0 0;font-size:18px;">Thông Tin Tài Khoản Bản Đồ Dịch Tễ Số</h2>
+        </div>
+        <div style="padding:22px 24px;font-size:14px;line-height:1.6;">
+          <p style="margin-top:0;">Kính gửi <strong>${escapeHtml(fullName || unitName)}</strong>,</p>
+          <p>Hệ thống đã tiếp nhận đăng ký và kích hoạt tài khoản cho đơn vị <strong>${escapeHtml(unitName)}</strong> (${escapeHtml(roleLabel)} — Địa bàn: <strong>${escapeHtml(ward)}</strong>).</p>
+          <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:14px 18px;margin:16px 0;">
+            <div><strong>Tên đăng nhập:</strong> <code style="font-size:15px;color:#0369a1;font-weight:700;">${escapeHtml(username)}</code></div>
+            <div style="margin-top:6px;"><strong>Mật khẩu tạm thời:</strong> <code style="font-size:15px;color:#dc2626;font-weight:700;">${escapeHtml(tempPassword)}</code></div>
+          </div>
+          <p style="color:#475569;font-size:13px;">Lưu ý bảo mật: Khi đăng nhập lần đầu, hệ thống sẽ yêu cầu đổi sang mật khẩu riêng của đơn vị (tối thiểu 6 ký tự). Không chia sẻ thông tin đăng nhập cho cá nhân không có thẩm quyền.</p>
+          ${safeUrlHtml}
+        </div>
+        <div style="background:#f1f5f9;padding:12px 24px;font-size:12px;color:#64748b;">
+          Email tự động từ Hệ thống Giám sát Dịch tễ CDC Đà Nẵng. Vui lòng không trả lời thư này.
+        </div>
+      </div>
+    `;
+    const text = [
+      `CDC DA NANG - THONG TIN TAI KHOAN GIAM SAT DICH TE`,
+      `Don vi: ${unitName} (${roleLabel} - ${ward})`,
+      `Nguoi dang ky: ${fullName || unitName}`,
+      `Ten dang nhap: ${username}`,
+      `Mat khau tam thoi: ${tempPassword}`,
+      appUrl ? `Duong dan he thong: ${appUrl}` : "",
+      `Luu y: Vui long doi mat khau ngay khi dang nhap lan dau.`
+    ].filter(Boolean).join("\n");
+
+    await mailTransporter.sendMail({ from, to, subject, text, html });
+    return { sent: true, smtpConfigured: true };
+  }
 
   async function writeAudit({ eventType, status, sessionId = "--", username = "--", name = "--", role = "--", ward = "--", details = "", ipAddress = "", device = "" }) {
     try {
@@ -351,7 +488,7 @@ function createApp(pool, options = {}) {
         role: row.role,
         ward: row.ward,
         district: row.district || "",
-        canViewCaseDetails: row.role === "ADMIN" ? true : !!row.can_view_case_details,
+        canViewCaseDetails: isAdminRole(row.role) ? true : !!row.can_view_case_details,
         mustChangePassword: !!row.must_change_password,
         sessionId: row.session_id,
         loggedInAt: new Date(row.logged_in_at).getTime(),
@@ -366,8 +503,8 @@ function createApp(pool, options = {}) {
   }
 
   function requireAdmin(req, res, next) {
-    if (!req.authUser || req.authUser.role !== "ADMIN") {
-      return res.status(403).json({ success: false, message: "Chỉ Quản trị viên (Admin CDC) mới có quyền thực hiện!" });
+    if (!req.authUser || !isAdminRole(req.authUser.role)) {
+      return res.status(403).json({ success: false, message: "Chỉ Quản trị viên CDC Đà Nẵng / Sở Y Tế (SYT) mới có quyền thực hiện!" });
     }
     next();
   }
@@ -379,6 +516,7 @@ function createApp(pool, options = {}) {
       res.json({
         ok: true,
         db: "connected",
+        smtpConfigured: isSmtpConfigured(),
         postgresVersion: r.rows[0]?.ver || "PostgreSQL",
         serverTime: r.rows[0]?.now || new Date().toISOString()
       });
@@ -488,7 +626,7 @@ function createApp(pool, options = {}) {
         role: user.role,
         ward: user.ward,
         district: user.district || "",
-        canViewCaseDetails: user.role === "ADMIN" ? true : !!user.can_view_case_details,
+        canViewCaseDetails: isAdminRole(user.role) ? true : !!user.can_view_case_details,
         mustChangePassword: !!user.must_change_password,
         sessionId,
         loggedInAt: nowMs
@@ -522,6 +660,192 @@ function createApp(pool, options = {}) {
     } catch (err) {
       console.error("Login error:", err);
       res.status(500).json({ success: false, message: "Lỗi xác thực máy chủ CSDL!" });
+    }
+  });
+
+  // 2B. SELF-REGISTRATION FOR UNIT ACCOUNTS (UBND / TYT -> SEND CREDENTIALS TO EMAIL)
+  app.post("/api/auth/register", async (req, res) => {
+    const ip = getClientIp(req);
+    const device = summarizeDevice(req, req.body?.device);
+    const ward = String(req.body?.ward || "").trim();
+    const district = String(req.body?.district || "").trim();
+    const role = String(req.body?.role || "").trim().toUpperCase();
+    const fullName = String(req.body?.fullName || "").trim();
+    const phone = String(req.body?.phone || "").trim().slice(0, 30);
+    const email = String(req.body?.email || "").trim().toLowerCase();
+
+    // Giới hạn tốc độ đăng ký theo IP
+    const now = Date.now();
+    const recent = (registerRateMap.get(ip) || []).filter((t) => now - t < REGISTER_WINDOW_MS);
+    if (recent.length >= REGISTER_MAX_PER_IP) {
+      return res.status(429).json({
+        success: false,
+        message: "Bạn đã gửi quá nhiều yêu cầu đăng ký trong thời gian ngắn. Vui lòng thử lại sau ít phút!"
+      });
+    }
+    recent.push(now);
+    registerRateMap.set(ip, recent);
+
+    if (!DANANG_WARDS_LIST.includes(ward)) {
+      return res.status(400).json({ success: false, message: "Vui lòng chọn đúng Xã / Phường / Đặc khu thuộc TP. Đà Nẵng!" });
+    }
+    if (!["TYT", "UBND"].includes(role)) {
+      return res.status(400).json({ success: false, message: "Vui lòng chọn cấp đơn vị là Trạm Y tế (TYT) hoặc UBND!" });
+    }
+    if (fullName.length < 2) {
+      return res.status(400).json({ success: false, message: "Vui lòng nhập họ tên cán bộ phụ trách (tối thiểu 2 ký tự)!" });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return res.status(400).json({ success: false, message: "Địa chỉ Email nhận tài khoản không hợp lệ!" });
+    }
+
+    const targetUsername = `${role.toLowerCase()}_${normalizeWardSlug(ward)}`;
+
+    try {
+      const found = await pool.query(
+        `SELECT username, name, role, ward, district, email, registration_status
+         FROM cdc_users WHERE LOWER(username) = $1`,
+        [targetUsername]
+      );
+      const unitRow = found.rows[0];
+      if (!unitRow) {
+        return res.status(404).json({
+          success: false,
+          message: `Không tìm thấy tài khoản đơn vị "${targetUsername}" trong danh mục hệ thống!`
+        });
+      }
+
+      if (String(unitRow.registration_status || "").toUpperCase() === "ACTIVE") {
+        await writeAudit({
+          eventType: "USER_REGISTER",
+          status: "BLOCKED",
+          username: unitRow.username,
+          name: unitRow.name,
+          role: unitRow.role,
+          ward: unitRow.ward,
+          details: `Từ chối đăng ký trùng do tài khoản đã kích hoạt (${maskEmail(unitRow.email)})`,
+          ipAddress: ip,
+          device
+        });
+        return res.status(409).json({
+          success: false,
+          message: `Tài khoản @${unitRow.username} (${unitRow.name}) đã được đăng ký kích hoạt trước đó (${maskEmail(unitRow.email)}). Nếu quên mật khẩu, vui lòng liên hệ Admin CDC Đà Nẵng để cấp lại!`
+        });
+      }
+
+      const publicOrigin = req.headers.origin || (req.headers.host ? `${req.protocol}://${req.headers.host}` : "");
+
+      if (!mailTransporter) {
+        await pool.query(
+          `UPDATE cdc_users
+           SET district = CASE WHEN $1 <> '' THEN $1 ELSE district END,
+               email = $2,
+               registered_by = $3,
+               registered_phone = $4,
+               registered_at = NOW(),
+               registration_status = 'PENDING_SMTP'
+           WHERE username = $5`,
+          [district, email, fullName, phone, unitRow.username]
+        );
+        await writeAudit({
+          eventType: "USER_REGISTER",
+          status: "PENDING_SMTP",
+          username: unitRow.username,
+          name: unitRow.name,
+          role: unitRow.role,
+          ward: unitRow.ward,
+          details: `Đăng ký đơn vị @${unitRow.username} (${fullName} • ${email}) — chờ Admin/SMTP gửi thông tin`,
+          ipAddress: ip,
+          device
+        });
+        return res.status(202).json({
+          success: true,
+          emailSent: false,
+          smtpConfigured: false,
+          pendingAdmin: true,
+          username: unitRow.username,
+          unitName: unitRow.name,
+          maskedEmail: maskEmail(email),
+          message: `Đã ghi nhận đăng ký cho ${unitRow.name} (${unitRow.username}) với email ${maskEmail(email)}. Tuy nhiên máy chủ chưa cấu hình SMTP gửi thư tự động — vui lòng liên hệ Tổ CNTT CDC Đà Nẵng để kích hoạt hoặc bấm Cấp lại mật khẩu!`
+        });
+      }
+
+      const tempPassword = generateTempPassword();
+      const newSalt = crypto.randomBytes(16).toString("hex");
+      const newHash = sha256Hex(`${tempPassword}:${newSalt}`);
+
+      try {
+        await sendUnitCredentialsEmail({
+          to: email,
+          unitName: unitRow.name,
+          username: unitRow.username,
+          tempPassword,
+          role: unitRow.role,
+          ward: unitRow.ward,
+          fullName,
+          publicUrl: publicOrigin,
+          isResend: false
+        });
+      } catch (mailErr) {
+        console.error("Registration email delivery failed:", mailErr);
+        await writeAudit({
+          eventType: "USER_REGISTER",
+          status: "EMAIL_FAILED",
+          username: unitRow.username,
+          name: unitRow.name,
+          role: unitRow.role,
+          ward: unitRow.ward,
+          details: `Lỗi gửi email tới ${email}: ${String(mailErr.message || "").slice(0, 140)}`,
+          ipAddress: ip,
+          device
+        });
+        return res.status(502).json({
+          success: false,
+          smtpConfigured: true,
+          emailSent: false,
+          message: `Không gửi được email xác nhận tới ${email}: ${mailErr.message}`
+        });
+      }
+
+      await pool.query(
+        `UPDATE cdc_users
+         SET salt = $1,
+             password_hash = $2,
+             must_change_password = TRUE,
+             district = CASE WHEN $3 <> '' THEN $3 ELSE district END,
+             email = $4,
+             registered_by = $5,
+             registered_phone = $6,
+             registered_at = NOW(),
+             registration_status = 'ACTIVE'
+         WHERE username = $7`,
+        [newSalt, newHash, district, email, fullName, phone, unitRow.username]
+      );
+
+      await writeAudit({
+        eventType: "USER_REGISTER",
+        status: "ACTIVATED",
+        username: unitRow.username,
+        name: unitRow.name,
+        role: unitRow.role,
+        ward: unitRow.ward,
+        details: `Đăng ký & gửi thông tin TK @${unitRow.username} tới ${maskEmail(email)} (${fullName}${phone ? " • " + phone : ""})`,
+        ipAddress: ip,
+        device
+      });
+
+      return res.json({
+        success: true,
+        emailSent: true,
+        smtpConfigured: true,
+        username: unitRow.username,
+        unitName: unitRow.name,
+        maskedEmail: maskEmail(email),
+        message: `Đăng ký thành công! Thông tin đăng nhập tài khoản "${unitRow.username}" đã được gửi về email ${maskEmail(email)}.`
+      });
+    } catch (err) {
+      console.error("Register error:", err);
+      return res.status(500).json({ success: false, message: "Lỗi máy chủ khi xử lý đăng ký tài khoản!" });
     }
   });
 
@@ -588,7 +912,7 @@ function createApp(pool, options = {}) {
     if (!newPassword || newPassword.length < 6) {
       return res.status(400).json({ success: false, message: "Mật khẩu mới phải có ít nhất 6 ký tự!" });
     }
-    if (["tyt123", "ubnd123", "admin123"].includes(newPassword)) {
+    if (["tyt123", "ubnd123", "admin123", "syt123"].includes(newPassword)) {
       return res.status(400).json({ success: false, message: "Mật khẩu mới không được trùng với mật khẩu mặc định!" });
     }
     try {
@@ -616,24 +940,31 @@ function createApp(pool, options = {}) {
     }
   });
 
-  // 7. USERS MANAGEMENT (ADMIN ONLY)
+  // 7. USERS MANAGEMENT (ADMIN & SYT)
   app.get("/api/users", requireAuth, requireAdmin, async (req, res) => {
     try {
       const { rows } = await pool.query(
-        `SELECT username, name, role, ward, district, can_view_case_details, must_change_password, created_at
+        `SELECT username, name, role, ward, district, can_view_case_details, must_change_password,
+                email, registered_by, registered_phone, registered_at, registration_status, created_at
          FROM cdc_users
-         ORDER BY CASE WHEN role = 'ADMIN' THEN 0 WHEN role = 'TYT' THEN 1 ELSE 2 END, username ASC`
+         ORDER BY CASE WHEN role = 'ADMIN' THEN 0 WHEN role = 'SYT' THEN 1 WHEN role = 'TYT' THEN 2 ELSE 3 END, username ASC`
       );
       res.json({
         success: true,
+        smtpConfigured: isSmtpConfigured(),
         users: rows.map((r) => ({
           username: r.username,
           name: r.name,
           role: r.role,
           ward: r.ward,
           district: r.district,
-          canViewCaseDetails: !!r.can_view_case_details,
+          canViewCaseDetails: isAdminRole(r.role) ? true : !!r.can_view_case_details,
           mustChangePassword: !!r.must_change_password,
+          email: r.email || "",
+          registeredBy: r.registered_by || "",
+          registeredPhone: r.registered_phone || "",
+          registeredAt: r.registered_at || null,
+          registrationStatus: r.registration_status || (isAdminRole(r.role) ? "ACTIVE" : "UNCLAIMED"),
           createdAt: r.created_at
         }))
       });
@@ -648,8 +979,8 @@ function createApp(pool, options = {}) {
     const name = String(req.body?.name || "").trim();
     const ward = String(req.body?.ward || "").trim();
     const district = String(req.body?.district || "").trim();
-    const role = ["TYT", "UBND"].includes(req.body?.role) ? req.body.role : "TYT";
-    const canViewCaseDetails = !!req.body?.canViewCaseDetails;
+    const role = ["SYT", "TYT", "UBND"].includes(req.body?.role) ? req.body.role : "TYT";
+    const canViewCaseDetails = role === "SYT" ? true : !!req.body?.canViewCaseDetails;
     const ip = getClientIp(req);
     const device = summarizeDevice(req, req.body?.device);
 
@@ -702,8 +1033,8 @@ function createApp(pool, options = {}) {
       if (!found.rows[0]) {
         return res.status(404).json({ success: false, message: `Không tìm thấy tài khoản "${targetUser}"!` });
       }
-      if (found.rows[0].role === "ADMIN") {
-        return res.status(400).json({ success: false, message: "Tài khoản Admin mặc định có toàn quyền xem chi tiết ca bệnh!" });
+      if (isAdminRole(found.rows[0].role)) {
+        return res.status(400).json({ success: false, message: "Tài khoản CDC / Sở Y Tế (SYT) mặc định có toàn quyền xem chi tiết ca bệnh!" });
       }
       const nextVal = !found.rows[0].can_view_case_details;
       await pool.query("UPDATE cdc_users SET can_view_case_details = $1 WHERE username = $2", [nextVal, found.rows[0].username]);
@@ -770,6 +1101,94 @@ function createApp(pool, options = {}) {
     }
   });
 
+  app.post("/api/users/:username/resend-credentials", requireAuth, requireAdmin, async (req, res) => {
+    const targetUser = String(req.params.username || "").trim().toLowerCase();
+    const ip = getClientIp(req);
+    const device = summarizeDevice(req, req.body?.device);
+    try {
+      const found = await pool.query(
+        "SELECT username, name, role, ward, email, registered_by FROM cdc_users WHERE LOWER(username) = $1",
+        [targetUser]
+      );
+      const u = found.rows[0];
+      if (!u) {
+        return res.status(404).json({ success: false, message: `Không tìm thấy tài khoản "${targetUser}"!` });
+      }
+      const targetEmail = String(req.body?.email || u.email || "").trim().toLowerCase();
+      if (mailTransporter && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(targetEmail)) {
+        return res.status(400).json({ success: false, message: "Vui lòng nhập địa chỉ Email hợp lệ để gửi thông tin tài khoản!" });
+      }
+
+      const tempPassword = generateTempPassword();
+      const salt = crypto.randomBytes(16).toString("hex");
+      const hash = sha256Hex(`${tempPassword}:${salt}`);
+      const publicOrigin = req.headers.origin || (req.headers.host ? `${req.protocol}://${req.headers.host}` : "");
+
+      if (mailTransporter) {
+        await sendUnitCredentialsEmail({
+          to: targetEmail,
+          unitName: u.name,
+          username: u.username,
+          tempPassword,
+          role: u.role,
+          ward: u.ward,
+          fullName: u.registered_by || u.name,
+          publicUrl: publicOrigin,
+          isResend: true
+        });
+      }
+
+      await pool.query(
+        `UPDATE cdc_users
+         SET salt = $1,
+             password_hash = $2,
+             must_change_password = TRUE,
+             email = CASE WHEN $3 <> '' THEN $3 ELSE email END,
+             registered_at = COALESCE(registered_at, NOW()),
+             registration_status = 'ACTIVE'
+         WHERE username = $4`,
+        [salt, hash, targetEmail, u.username]
+      );
+
+      await writeAudit({
+        eventType: "PW_RESET",
+        status: "UPDATED",
+        sessionId: req.authUser.sessionId,
+        username: req.authUser.username,
+        name: req.authUser.name,
+        role: req.authUser.role,
+        ward: req.authUser.ward,
+        details: mailTransporter
+          ? `Cấp lại mật khẩu tạm & gửi email @${u.username} -> ${maskEmail(targetEmail)}`
+          : `Tạo mật khẩu tạm cho @${u.username} (chưa cấu hình SMTP)`,
+        ipAddress: ip,
+        device
+      });
+
+      if (mailTransporter) {
+        return res.json({
+          success: true,
+          emailSent: true,
+          smtpConfigured: true,
+          maskedEmail: maskEmail(targetEmail),
+          message: `Đã cấp mật khẩu tạm mới và gửi email cho "${u.username}" (${maskEmail(targetEmail)})!`
+        });
+      }
+
+      return res.json({
+        success: true,
+        emailSent: false,
+        smtpConfigured: false,
+        username: u.username,
+        tempPassword,
+        email: targetEmail,
+        message: `Máy chủ chưa cấu hình SMTP. Đã tạo mật khẩu tạm "${tempPassword}" cho "${u.username}" để gửi trực tiếp cho đơn vị!`
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
   app.delete("/api/users/:username", requireAuth, requireAdmin, async (req, res) => {
     const targetUser = String(req.params.username || "").trim().toLowerCase();
     const ip = getClientIp(req);
@@ -782,8 +1201,8 @@ function createApp(pool, options = {}) {
       if (!found.rows[0]) {
         return res.status(404).json({ success: false, message: "Không tìm thấy tài khoản cần xóa!" });
       }
-      if (found.rows[0].role === "ADMIN") {
-        return res.status(400).json({ success: false, message: "Không thể xóa tài khoản Quản trị viên gốc!" });
+      if (isAdminRole(found.rows[0].role)) {
+        return res.status(400).json({ success: false, message: "Không thể xóa tài khoản Quản trị viên CDC / Sở Y Tế (SYT) gốc!" });
       }
       await pool.query("DELETE FROM cdc_users WHERE username = $1", [found.rows[0].username]);
       await pool.query("UPDATE cdc_sessions SET revoked = TRUE WHERE username = $1", [found.rows[0].username]);
@@ -818,14 +1237,14 @@ function createApp(pool, options = {}) {
         name: req.authUser.name,
         role: req.authUser.role,
         ward: req.authUser.ward,
-        details: `Admin đặt lại toàn bộ ${count} tài khoản (admin123 / tyt123 / ubnd123) về mặc định`,
+        details: `Admin đặt lại toàn bộ ${count} tài khoản (admin123 / syt123 / tyt123 / ubnd123) về mặc định`,
         ipAddress: ip,
         device
       });
       res.json({
         success: true,
         count,
-        message: `Đã khôi phục toàn bộ ${count} tài khoản (admin123, tyt123, ubnd123) về mật khẩu & phân quyền mặc định!`
+        message: `Đã khôi phục toàn bộ ${count} tài khoản (admin123, syt123, tyt123, ubnd123) về mật khẩu & phân quyền mặc định!`
       });
     } catch (err) {
       res.status(500).json({ success: false, message: err.message });
@@ -878,7 +1297,7 @@ function createApp(pool, options = {}) {
       } else if (typeFilter === "LOGOUT") {
         conditions.push(`event_type IN ('LOGOUT', 'SESSION_EXPIRED')`);
       } else if (typeFilter === "SECURITY_ADMIN") {
-        conditions.push(`event_type IN ('FORCE_PW_CHANGE', 'PW_RESET', 'USER_CREATED', 'USER_DELETED', 'PERM_TOGGLED')`);
+        conditions.push(`event_type IN ('USER_REGISTER', 'FORCE_PW_CHANGE', 'PW_RESET', 'USER_CREATED', 'USER_DELETED', 'PERM_TOGGLED')`);
       } else if (typeFilter === "LOGIN_SUCCESS" || typeFilter === "VIEW_ACCESS") {
         params.push(typeFilter);
         conditions.push(`event_type = $${params.length}`);
@@ -984,7 +1403,7 @@ async function startServer() {
   for (let attempt = 1; attempt <= 15; attempt++) {
     try {
       await initDatabase(pool);
-      console.log("PostgreSQL 18 schema & 189 users seeded/verified successfully.");
+      console.log("PostgreSQL 18 schema & 190 users seeded/verified successfully.");
       break;
     } catch (err) {
       console.warn(`PostgreSQL connection attempt ${attempt}/15 failed:`, err.message);

@@ -5015,7 +5015,7 @@ function updateViewMode() {
 
     if (viewToggle) viewToggle.style.display = "inline-flex";
 
-    if (user && user.role === "ADMIN") {
+    if (user && (user.role === "ADMIN" || user.role === "SYT")) {
       if (btnSim) btnSim.style.display = "flex";
       if (btnUpload) btnUpload.style.display = "flex";
     } else {
@@ -5852,7 +5852,7 @@ function flyToUserArea(user) {
     return; // Không thực hiện flyTo khi bản đồ đang ẩn hoặc chưa đăng nhập
   }
 
-  if (user.role === 'ADMIN') {
+  if (user.role === 'ADMIN' || user.role === 'SYT') {
     map.flyTo([16.0544, 108.2022], 12, { duration: 1.2 });
     return;
   }

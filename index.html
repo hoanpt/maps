@@ -28,13 +28,13 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=5.3.0">
+  <link rel="stylesheet" href="styles.css?v=5.4.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
   
   <!-- Auth & Security Core -->
-  <script src="auth.js?v=5.3.0"></script>
+  <script src="auth.js?v=5.4.0"></script>
 
   <!-- Inline Critical Styles & Modal Opener (Hỗ trợ Dark & Light Mode, không xung đột giao diện) -->
   <style>
@@ -649,7 +649,7 @@
         </button>
       </div>
 
-      <div id="gate-error-msg" style="display:none; padding:0.55rem 0.75rem; border-radius:8px; background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; font-size:0.76rem; margin-bottom:0.8rem;"></div>
+      <div id="gate-error-msg" class="auth-feedback-error" style="display:none;"></div>
 
       <form id="form-gate-login" onsubmit="event.preventDefault(); handleGateLoginSubmit();">
         <div class="form-group" style="margin-bottom:0.85rem;">
@@ -680,8 +680,8 @@
       </form>
 
       <form id="form-gate-register" style="display:none;" onsubmit="event.preventDefault(); handleGateRegisterSubmit();">
-        <div id="reg-error-msg" style="display:none; padding:0.55rem 0.75rem; border-radius:8px; background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; font-size:0.75rem; margin-bottom:0.75rem;"></div>
-        <div id="reg-success-msg" style="display:none; padding:0.65rem 0.8rem; border-radius:8px; background:rgba(16,185,129,0.18); border:1px solid #10b981; color:#6ee7b7; font-size:0.76rem; line-height:1.5; margin-bottom:0.75rem;"></div>
+        <div id="reg-error-msg" class="auth-feedback-error" style="display:none;"></div>
+        <div id="reg-success-msg" class="auth-feedback-success" style="display:none;"></div>
 
         <div class="auth-gate-form-grid">
           <div class="form-group">
@@ -2739,8 +2739,8 @@
   <script src="data_cdc_reports.js?v=5.1.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=5.3.0"></script>
-  <script src="tv-dashboard.js?v=5.3.0"></script>
+  <script src="app.js?v=5.4.0"></script>
+  <script src="tv-dashboard.js?v=5.4.0"></script>
 
 </body>
 </html>

@@ -1060,11 +1060,31 @@ body {
   color: #fca5a5;
   border: 1px solid rgba(239, 68, 68, 0.4);
 }
+[data-theme="light"] .role-admin {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.35);
+}
 
 .role-tyt {
   background: rgba(16, 185, 129, 0.2);
   color: #6ee7b7;
   border: 1px solid rgba(16, 185, 129, 0.4);
+}
+[data-theme="light"] .role-tyt {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.4);
+}
+.role-ubnd {
+  background: rgba(14, 165, 233, 0.18);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+[data-theme="light"] .role-ubnd {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.38);
 }
 
 .btn-login {
@@ -6373,7 +6393,9 @@ body.auth-locked #auth-gate-overlay {
 }
 .auth-gate-card {
   width: 100%;
-  max-width: 520px;
+  max-width: 560px;
+  box-sizing: border-box;
+  overflow-x: hidden;
   border-radius: 18px;
   padding: 1.55rem 1.7rem 1.35rem;
   background: rgba(15, 23, 42, 0.92);
@@ -6489,14 +6511,174 @@ body.auth-locked #auth-gate-overlay {
 }
 .auth-gate-form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.65rem;
   margin-bottom: 0.7rem;
 }
+.auth-gate-form-grid > .form-group {
+  min-width: 0;
+  width: 100%;
+}
+.auth-gate-form-grid .form-select,
+.auth-gate-form-grid .form-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
 @media (max-width: 540px) {
   .auth-gate-form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Thông báo & nhãn trạng thái bảo đảm độ tương phản cao trên cả Nền Tối lẫn Nền Sáng */
+.auth-feedback-error {
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid #ef4444;
+  color: #fca5a5;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  margin-bottom: 0.75rem;
+}
+.auth-feedback-success {
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid #10b981;
+  color: #6ee7b7;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  margin-bottom: 0.75rem;
+}
+[data-theme="light"] .auth-feedback-error {
+  background: #fef2f2 !important;
+  border-color: #dc2626 !important;
+  color: #991b1b !important;
+}
+[data-theme="light"] .auth-feedback-success {
+  background: #ecfdf5 !important;
+  border-color: #059669 !important;
+  color: #065f46 !important;
+}
+[data-theme="light"] #user-mgmt-msg[style*="rgb(110, 231, 183)"],
+[data-theme="light"] #user-mgmt-msg[style*="#6ee7b7"] {
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+  border-color: #059669 !important;
+}
+[data-theme="light"] #user-mgmt-msg[style*="rgb(252, 165, 165)"],
+[data-theme="light"] #user-mgmt-msg[style*="#fca5a5"] {
+  background: #fef2f2 !important;
+  color: #991b1b !important;
+  border-color: #dc2626 !important;
+}
+.user-email-note {
+  font-size: 0.64rem;
+  color: var(--accent-cyan);
+  margin-top: 0.2rem;
+  word-break: break-all;
+}
+[data-theme="light"] .user-email-note {
+  color: #0369a1;
+  font-weight: 600;
+}
+.user-status-note {
+  color: #94a3b8;
+  font-size: 0.68rem;
+}
+[data-theme="light"] .user-status-note {
+  color: #475569;
+  font-weight: 600;
+}
+.user-status-pill {
+  padding: 0.15rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.user-status-pill.is-pending {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.user-status-pill.is-default {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.user-status-pill.is-active {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+[data-theme="light"] .user-status-pill.is-pending {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.4);
+}
+[data-theme="light"] .user-status-pill.is-default {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.45);
+}
+[data-theme="light"] .user-status-pill.is-active {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: rgba(5, 150, 105, 0.45);
+}
+.user-case-default {
+  color: #34d399;
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+[data-theme="light"] .user-case-default {
+  color: #047857;
+}
+.btn-case-perm {
+  cursor: pointer;
+  border-radius: 9999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 0.18rem 0.5rem;
+  white-space: nowrap;
+}
+.btn-case-perm.is-on {
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+.btn-case-perm.is-off {
+  border: 1px solid rgba(100, 116, 139, 0.4);
+  background: rgba(100, 116, 139, 0.15);
+  color: #94a3b8;
+}
+[data-theme="light"] .btn-case-perm.is-on {
+  border-color: rgba(5, 150, 105, 0.45);
+  background: #d1fae5;
+  color: #065f46;
+}
+[data-theme="light"] .btn-case-perm.is-off {
+  border-color: rgba(100, 116, 139, 0.35);
+  background: #f1f5f9;
+  color: #475569;
+}
+[data-theme="light"] .btn-secondary[style*="#34d399"],
+[data-theme="light"] .audit-kpi-val[style*="#34d399"],
+[data-theme="light"] span[style*="#34d399"] {
+  color: #047857 !important;
+}
+[data-theme="light"] .btn-secondary[style*="#fbbf24"],
+[data-theme="light"] span[style*="#fbbf24"] {
+  color: #b45309 !important;
 }
 .auth-gate-preview-box {
   background: rgba(14, 165, 233, 0.1);
@@ -6613,14 +6795,174 @@ body.auth-locked #auth-gate-overlay {
 }
 .auth-gate-form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0.65rem;
   margin-bottom: 0.7rem;
 }
+.auth-gate-form-grid > .form-group {
+  min-width: 0;
+  width: 100%;
+}
+.auth-gate-form-grid .form-select,
+.auth-gate-form-grid .form-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
 @media (max-width: 540px) {
   .auth-gate-form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Thông báo & nhãn trạng thái bảo đảm độ tương phản cao trên cả Nền Tối lẫn Nền Sáng */
+.auth-feedback-error {
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid #ef4444;
+  color: #fca5a5;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  margin-bottom: 0.75rem;
+}
+.auth-feedback-success {
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid #10b981;
+  color: #6ee7b7;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  margin-bottom: 0.75rem;
+}
+[data-theme="light"] .auth-feedback-error {
+  background: #fef2f2 !important;
+  border-color: #dc2626 !important;
+  color: #991b1b !important;
+}
+[data-theme="light"] .auth-feedback-success {
+  background: #ecfdf5 !important;
+  border-color: #059669 !important;
+  color: #065f46 !important;
+}
+[data-theme="light"] #user-mgmt-msg[style*="rgb(110, 231, 183)"],
+[data-theme="light"] #user-mgmt-msg[style*="#6ee7b7"] {
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+  border-color: #059669 !important;
+}
+[data-theme="light"] #user-mgmt-msg[style*="rgb(252, 165, 165)"],
+[data-theme="light"] #user-mgmt-msg[style*="#fca5a5"] {
+  background: #fef2f2 !important;
+  color: #991b1b !important;
+  border-color: #dc2626 !important;
+}
+.user-email-note {
+  font-size: 0.64rem;
+  color: var(--accent-cyan);
+  margin-top: 0.2rem;
+  word-break: break-all;
+}
+[data-theme="light"] .user-email-note {
+  color: #0369a1;
+  font-weight: 600;
+}
+.user-status-note {
+  color: #94a3b8;
+  font-size: 0.68rem;
+}
+[data-theme="light"] .user-status-note {
+  color: #475569;
+  font-weight: 600;
+}
+.user-status-pill {
+  padding: 0.15rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.user-status-pill.is-pending {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.user-status-pill.is-default {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.user-status-pill.is-active {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+[data-theme="light"] .user-status-pill.is-pending {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: rgba(2, 132, 199, 0.4);
+}
+[data-theme="light"] .user-status-pill.is-default {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: rgba(217, 119, 6, 0.45);
+}
+[data-theme="light"] .user-status-pill.is-active {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: rgba(5, 150, 105, 0.45);
+}
+.user-case-default {
+  color: #34d399;
+  font-size: 0.65rem;
+  font-weight: 600;
+}
+[data-theme="light"] .user-case-default {
+  color: #047857;
+}
+.btn-case-perm {
+  cursor: pointer;
+  border-radius: 9999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 0.18rem 0.5rem;
+  white-space: nowrap;
+}
+.btn-case-perm.is-on {
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+.btn-case-perm.is-off {
+  border: 1px solid rgba(100, 116, 139, 0.4);
+  background: rgba(100, 116, 139, 0.15);
+  color: #94a3b8;
+}
+[data-theme="light"] .btn-case-perm.is-on {
+  border-color: rgba(5, 150, 105, 0.45);
+  background: #d1fae5;
+  color: #065f46;
+}
+[data-theme="light"] .btn-case-perm.is-off {
+  border-color: rgba(100, 116, 139, 0.35);
+  background: #f1f5f9;
+  color: #475569;
+}
+[data-theme="light"] .btn-secondary[style*="#34d399"],
+[data-theme="light"] .audit-kpi-val[style*="#34d399"],
+[data-theme="light"] span[style*="#34d399"] {
+  color: #047857 !important;
+}
+[data-theme="light"] .btn-secondary[style*="#fbbf24"],
+[data-theme="light"] span[style*="#fbbf24"] {
+  color: #b45309 !important;
 }
 .auth-gate-preview-box {
   background: rgba(14, 165, 233, 0.1);

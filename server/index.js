@@ -70,15 +70,24 @@ const DANANG_WARDS_LIST = [
   "Xã Hòa Vang", "Phường Quảng Phú", "Xã Đồng Dương", "Phường Tam Kỳ", "Xã Thạnh Bình",
   "Xã Bà Nà", "Xã Tam Anh", "Xã Gò Nổi", "Phường Hương Trà", "Xã Thăng Trường",
   "Xã Tiên Phước", "Xã Quế Sơn Trung", "Xã Quế Sơn", "Xã Thăng Phú", "Xã Thạnh Mỹ",
-  "Xã Phú Ninh", "Xã Hà Nha", "Xã Bình Sơn", "Xã Lãnh Ngọc", "Xã Phú Thuận",
+  "Xã Phú Ninh", "Xã Hà Nha", "Xã Avương", "Xã Lãnh Ngọc", "Xã Phú Thuận",
   "Xã Vu Gia", "Xã Sơn Cẩm Hà", "Xã Trà My", "Xã Bến Giằng", "Xã Nông Sơn",
-  "Xã Vạn Tường", "Xã Hiệp Đức", "Xã Việt An", "Xã Tam Mỹ", "Xã Thượng Đức",
+  "Xã Bến Hiên", "Xã Hiệp Đức", "Xã Việt An", "Xã Tam Mỹ", "Xã Thượng Đức",
   "Xã Quế Phước", "Xã Trà Đốc", "Xã Trà Leng", "Xã Khâm Đức", "Xã Tây Giang",
   "Xã Nam Trà My", "Xã Trà Tập", "Xã Trà Tân", "Xã Trà Liên", "Xã Đức Phú",
   "Đặc khu Hoàng Sa", "Xã Trà Giáp", "Xã Phước Hiệp", "Xã Sông Kôn", "Xã Trà Linh",
-  "Xã Bình Minh", "Xã Sông Vàng", "Xã Tân Hiệp", "Xã Chân Mây - Lăng Cô", "Xã Tam Hải",
-  "Xã Phước Năng", "Phường Nghĩa Lộ", "Xã Hùng Sơn", "Xã Phước Chánh", "Xã Phước Trà",
-  "Xã La Dêê", "Xã Đông Giang", "Xã Bình Chương", "Xã Nam Giang"
+  "Xã La Êê", "Xã Sông Vàng", "Xã Tân Hiệp", "Xã Phước Thành", "Xã Tam Hải",
+  "Xã Phước Năng", "Xã Trà Vân", "Xã Hùng Sơn", "Xã Phước Chánh", "Xã Phước Trà",
+  "Xã La Dêê", "Xã Đông Giang", "Xã Đắc Pring", "Xã Nam Giang"
+];
+
+const LEGACY_NON_DANANG_USERNAMES = [
+  "tyt_binhson", "ubnd_binhson",
+  "tyt_vantuong", "ubnd_vantuong",
+  "tyt_binhminh", "ubnd_binhminh",
+  "tyt_chanmaylangco", "ubnd_chanmaylangco",
+  "tyt_nghialo", "ubnd_nghialo",
+  "tyt_binhchuong", "ubnd_binhchuong"
 ];
 
 function sha256Hex(str) {
@@ -328,6 +337,7 @@ async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await client.query("DELETE FROM cdc_users WHERE username = ANY($1)", [LEGACY_NON_DANANG_USERNAMES]);
     for (const u of preseeded) {
       await client.query(
         `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password, registration_status, email, registered_by, registered_phone, registered_at, password_changed_at)
@@ -374,6 +384,7 @@ async function resetAllToDefaultUsers(pool, keepAdminSessionId = null) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await client.query("DELETE FROM cdc_users WHERE username = ANY($1)", [LEGACY_NON_DANANG_USERNAMES]);
     for (const u of preseeded) {
       await client.query(
         `INSERT INTO cdc_users (username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password, registration_status)

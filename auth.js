@@ -16,7 +16,7 @@ const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // Khóa 5 phút nếu nhập sai quá 5 lần
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;  // Phiên đăng nhập có hiệu lực 8 tiếng
 
-// Danh sách 94 Xã / Phường / Trạm Y Tế sau sắp xếp địa giới hành chính Đà Nẵng & khu vực mở rộng
+// Danh sách chính xác 94 Xã / Phường / Đặc khu sau sắp xếp địa giới hành chính TP. Đà Nẵng
 const DANANG_WARDS_LIST = [
   "Phường Ngũ Hành Sơn", "Phường Thanh Khê", "Phường An Khê", "Phường Hòa Khánh", "Phường Sơn Trà",
   "Phường Hòa Xuân", "Phường Cẩm Lệ", "Phường An Hải", "Phường Điện Bàn Đông", "Phường Liên Chiểu",
@@ -28,16 +28,24 @@ const DANANG_WARDS_LIST = [
   "Xã Hòa Vang", "Phường Quảng Phú", "Xã Đồng Dương", "Phường Tam Kỳ", "Xã Thạnh Bình",
   "Xã Bà Nà", "Xã Tam Anh", "Xã Gò Nổi", "Phường Hương Trà", "Xã Thăng Trường",
   "Xã Tiên Phước", "Xã Quế Sơn Trung", "Xã Quế Sơn", "Xã Thăng Phú", "Xã Thạnh Mỹ",
-  "Xã Phú Ninh", "Xã Hà Nha", "Xã Bình Sơn", "Xã Lãnh Ngọc", "Xã Phú Thuận",
+  "Xã Phú Ninh", "Xã Hà Nha", "Xã Avương", "Xã Lãnh Ngọc", "Xã Phú Thuận",
   "Xã Vu Gia", "Xã Sơn Cẩm Hà", "Xã Trà My", "Xã Bến Giằng", "Xã Nông Sơn",
-  "Xã Vạn Tường", "Xã Hiệp Đức", "Xã Việt An", "Xã Tam Mỹ", "Xã Thượng Đức",
+  "Xã Bến Hiên", "Xã Hiệp Đức", "Xã Việt An", "Xã Tam Mỹ", "Xã Thượng Đức",
   "Xã Quế Phước", "Xã Trà Đốc", "Xã Trà Leng", "Xã Khâm Đức", "Xã Tây Giang",
   "Xã Nam Trà My", "Xã Trà Tập", "Xã Trà Tân", "Xã Trà Liên", "Xã Đức Phú",
   "Đặc khu Hoàng Sa", "Xã Trà Giáp", "Xã Phước Hiệp", "Xã Sông Kôn", "Xã Trà Linh",
-  "Xã Bình Minh", "Xã Sông Vàng", "Xã Tân Hiệp", "Xã Chân Mây - Lăng Cô", "Xã Tam Hải",
-  "Xã Phước Năng", "Phường Nghĩa Lộ", "Xã Hùng Sơn", "Xã Phước Chánh", "Xã Phước Trà",
-  "Xã La Dêê", "Xã Đông Giang", "Xã Bình Chương", "Xã Nam Giang"
+  "Xã La Êê", "Xã Sông Vàng", "Xã Tân Hiệp", "Xã Phước Thành", "Xã Tam Hải",
+  "Xã Phước Năng", "Xã Trà Vân", "Xã Hùng Sơn", "Xã Phước Chánh", "Xã Phước Trà",
+  "Xã La Dêê", "Xã Đông Giang", "Xã Đắc Pring", "Xã Nam Giang"
 ];
+const LEGACY_NON_DANANG_USERNAMES = new Set([
+  "tyt_binhson", "ubnd_binhson",
+  "tyt_vantuong", "ubnd_vantuong",
+  "tyt_binhminh", "ubnd_binhminh",
+  "tyt_chanmaylangco", "ubnd_chanmaylangco",
+  "tyt_nghialo", "ubnd_nghialo",
+  "tyt_binhchuong", "ubnd_binhchuong"
+]);
 window.DANANG_WARDS_LIST = DANANG_WARDS_LIST;
 
 // TIỆN ÍCH MẬT MÃ HỌC (TỰ ĐỘNG THÍCH ỨNG CẢ WEB CRYPTO LẪN FALLBACK TRÊN MỌI MÔI TRƯỜNG)
@@ -290,8 +298,13 @@ class SecureAuthService {
         return defaultUsers;
       }
 
-      // Đảm bảo tất cả 94 TYT + 94 UBND + Admin CDC + SYT luôn có mặt trong CSDL
+      // Đảm bảo đúng 94 TYT + 94 UBND + Admin CDC + SYT (loại bỏ 6 xã ngoài địa bàn cũ nếu còn trong cache)
       let modified = false;
+      const cleaned = users.filter(u => !LEGACY_NON_DANANG_USERNAMES.has(String(u.username || "").toLowerCase()));
+      if (cleaned.length !== users.length) {
+        users = cleaned;
+        modified = true;
+      }
       defaultUsers.forEach(defUser => {
         const idx = users.findIndex(u => u.username.toLowerCase() === defUser.username.toLowerCase());
         if (idx === -1) {
@@ -1306,25 +1319,25 @@ window.renderUsersTable = function(filterQuery = "") {
       : (u.role === "SYT"
           ? '<span class="user-role-badge role-syt">SỞ Y TẾ (SYT)</span>'
           : (u.role === "UBND"
-              ? '<span class="user-role-badge role-ubnd" style="background:rgba(14,165,233,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.4);">UBND XÃ/PHƯỜNG</span>'
+              ? '<span class="user-role-badge role-ubnd">UBND XÃ/PHƯỜNG</span>'
               : '<span class="user-role-badge role-tyt">TRẠM Y TẾ</span>'));
 
     const regStat = String(u.registrationStatus || "").toUpperCase();
     const emailNote = u.email
-      ? `<div style="font-size:0.64rem; color:var(--accent-cyan); margin-top:0.2rem; word-break:break-all;"><i class="fa-solid fa-envelope"></i> ${u.email}</div>`
+      ? `<div class="user-email-note"><i class="fa-solid fa-envelope"></i> ${u.email}</div>`
       : "";
     const statusBadge = isRootCityAdmin
-      ? '<span style="color:#94a3b8; font-size:0.68rem;">Toàn quyền</span>'
+      ? '<span class="user-status-note">Toàn quyền</span>'
       : (regStat === "PENDING_SMTP"
-          ? `<span style="background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-paper-plane"></i> Chờ cấp Email</span>${emailNote}`
+          ? `<span class="user-status-pill is-pending"><i class="fa-solid fa-paper-plane"></i> Chờ cấp Email</span>${emailNote}`
           : (u.mustChangePassword
-              ? `<span style="background:rgba(245, 158, 11, 0.15); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-clock-rotate-left"></i> ${regStat === "ACTIVE" ? "Đã gửi Email (chờ đổi MK)" : "Chưa đăng ký / mặc định"}</span>${emailNote}`
-              : `<span style="background:rgba(16, 185, 129, 0.15); color:#34d399; border:1px solid rgba(16, 185, 129, 0.35); padding:0.15rem 0.45rem; border-radius:9999px; font-size:0.65rem; font-weight:600; white-space:nowrap;"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>${emailNote}`
+              ? `<span class="user-status-pill is-default"><i class="fa-solid fa-clock-rotate-left"></i> ${regStat === "ACTIVE" ? "Đã gửi Email (chờ đổi MK)" : "Chưa đăng ký / mặc định"}</span>${emailNote}`
+              : `<span class="user-status-pill is-active"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>${emailNote}`
             ));
 
     const casePermBtn = isRootCityAdmin
-      ? '<span style="color:#34d399; font-size:0.65rem; font-weight:600;"><i class="fa-solid fa-check-double"></i> Mặc định</span>'
-      : `<button type="button" onclick="handleToggleCasePerm('${u.username}')" title="Cấp hoặc thu hồi quyền xem chi tiết ca bệnh cá nhân" style="cursor:pointer; border-radius:9999px; font-size:0.65rem; font-weight:600; padding:0.18rem 0.5rem; white-space:nowrap; border:1px solid ${u.canViewCaseDetails ? "rgba(16,185,129,0.5)" : "rgba(100,116,139,0.4)"}; background:${u.canViewCaseDetails ? "rgba(16,185,129,0.18)" : "rgba(100,116,139,0.15)"}; color:${u.canViewCaseDetails ? "#34d399" : "#94a3b8"};">${u.canViewCaseDetails ? '<i class="fa-solid fa-eye"></i> Xem ca bệnh' : '<i class="fa-solid fa-eye-slash"></i> Chỉ xem ODN'}</button>`;
+      ? '<span class="user-case-default"><i class="fa-solid fa-check-double"></i> Mặc định</span>'
+      : `<button type="button" onclick="handleToggleCasePerm('${u.username}')" title="Cấp hoặc thu hồi quyền xem chi tiết ca bệnh cá nhân" class="btn-case-perm ${u.canViewCaseDetails ? "is-on" : "is-off"}">${u.canViewCaseDetails ? '<i class="fa-solid fa-eye"></i> Xem ca bệnh' : '<i class="fa-solid fa-eye-slash"></i> Chỉ xem ODN'}</button>`;
 
     const safeEmailAttr = String(u.email || "").replace(/'/g, "");
     tr.innerHTML = `
@@ -1882,8 +1895,8 @@ window.initRegistrationForm = function() {
   const districtMap = window.getWardDistrictMap();
   const prevDistrict = districtEl.value;
   if (districtEl.options.length <= 1) {
-    const districts = Array.from(new Set(DANANG_WARDS_LIST.map((w) => districtMap[w] || "Khác"))).sort((a, b) => a.localeCompare(b, "vi"));
-    districtEl.innerHTML = '<option value="ALL">-- Tất cả khu vực (94 Xã / Phường) --</option>';
+    const districts = Array.from(new Set(DANANG_WARDS_LIST.map((w) => districtMap[w]).filter(Boolean))).sort((a, b) => a.localeCompare(b, "vi"));
+    districtEl.innerHTML = '<option value="ALL">-- Tất cả khu vực (94 Xã/Phường) --</option>';
     districts.forEach((d) => {
       const opt = document.createElement("option");
       opt.value = d;
@@ -1904,15 +1917,15 @@ window.filterRegisterWardsByDistrict = function() {
   const prevWard = wardEl.value;
   const districtMap = window.getWardDistrictMap();
 
-  const list = chosenDistrict && chosenDistrict !== "ALL"
-    ? DANANG_WARDS_LIST.filter((w) => (districtMap[w] || "Khác") === chosenDistrict)
-    : DANANG_WARDS_LIST;
+  const list = (chosenDistrict && chosenDistrict !== "ALL"
+    ? DANANG_WARDS_LIST.filter((w) => districtMap[w] === chosenDistrict)
+    : DANANG_WARDS_LIST.slice()).sort((a, b) => a.localeCompare(b, "vi"));
 
   wardEl.innerHTML = '<option value="">-- Chọn Xã / Phường / Đặc khu --</option>';
   list.forEach((w) => {
     const opt = document.createElement("option");
     opt.value = w;
-    opt.innerText = `${w}${chosenDistrict === "ALL" && districtMap[w] ? " (" + districtMap[w] + ")" : ""}`;
+    opt.innerText = chosenDistrict === "ALL" && districtMap[w] ? `${w} - ${districtMap[w]}` : w;
     wardEl.appendChild(opt);
   });
   if (prevWard && list.includes(prevWard)) {

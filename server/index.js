@@ -483,7 +483,8 @@ function createApp(pool, options = {}) {
     try {
       const { rows } = await pool.query(
         `SELECT s.session_id, s.username, s.logged_in_at, s.expires_at, s.revoked, s.last_view,
-                u.name, u.role, u.ward, u.district, u.can_view_case_details, u.must_change_password
+                u.name, u.role, u.ward, u.district, u.can_view_case_details, u.must_change_password,
+                u.email, u.registered_by, u.registered_phone, u.registered_at, u.registration_status
          FROM cdc_sessions s
          JOIN cdc_users u ON u.username = s.username
          WHERE s.session_id = $1 AND s.token_jti = $2`,
@@ -501,6 +502,11 @@ function createApp(pool, options = {}) {
         district: row.district || "",
         canViewCaseDetails: isAdminRole(row.role) ? true : !!row.can_view_case_details,
         mustChangePassword: !!row.must_change_password,
+        email: row.email || "",
+        registeredBy: row.registered_by || "",
+        registeredPhone: row.registered_phone || "",
+        registeredAt: row.registered_at || null,
+        registrationStatus: row.registration_status || (isAdminRole(row.role) ? "ACTIVE" : "UNCLAIMED"),
         sessionId: row.session_id,
         loggedInAt: new Date(row.logged_in_at).getTime(),
         expiresAt: new Date(row.expires_at).getTime(),
@@ -574,7 +580,9 @@ function createApp(pool, options = {}) {
       }
 
       const userRes = await pool.query(
-        "SELECT username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password FROM cdc_users WHERE LOWER(username) = $1",
+        `SELECT username, password_hash, salt, name, role, ward, district, can_view_case_details, must_change_password,
+                email, registered_by, registered_phone, registered_at, registration_status
+         FROM cdc_users WHERE LOWER(username) = $1`,
         [trimmedUser]
       );
       const user = userRes.rows[0];
@@ -639,6 +647,11 @@ function createApp(pool, options = {}) {
         district: user.district || "",
         canViewCaseDetails: isAdminRole(user.role) ? true : !!user.can_view_case_details,
         mustChangePassword: !!user.must_change_password,
+        email: user.email || "",
+        registeredBy: user.registered_by || "",
+        registeredPhone: user.registered_phone || "",
+        registeredAt: user.registered_at || null,
+        registrationStatus: user.registration_status || (isAdminRole(user.role) ? "ACTIVE" : "UNCLAIMED"),
         sessionId,
         loggedInAt: nowMs
       };
@@ -1072,6 +1085,51 @@ function createApp(pool, options = {}) {
     }
   });
 
+  app.patch("/api/users/:username/contact", requireAuth, requireAdmin, async (req, res) => {
+    const targetUser = String(req.params.username || "").trim().toLowerCase();
+    const registeredBy = String(req.body?.registeredBy || "").trim().slice(0, 120);
+    const registeredPhone = String(req.body?.registeredPhone || "").trim().slice(0, 30);
+    const email = String(req.body?.email || "").trim().toLowerCase().slice(0, 150);
+    const ip = getClientIp(req);
+    const device = summarizeDevice(req, req.body?.device);
+
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return res.status(400).json({ success: false, message: "Địa chỉ Email không hợp lệ!" });
+    }
+    try {
+      const found = await pool.query("SELECT username, name FROM cdc_users WHERE LOWER(username) = $1", [targetUser]);
+      if (!found.rows[0]) {
+        return res.status(404).json({ success: false, message: `Không tìm thấy tài khoản "${targetUser}"!` });
+      }
+      await pool.query(
+        `UPDATE cdc_users
+         SET registered_by = $1,
+             registered_phone = $2,
+             email = NULLIF($3, '')
+         WHERE username = $4`,
+        [registeredBy, registeredPhone, email, found.rows[0].username]
+      );
+      await writeAudit({
+        eventType: "USER_CONTACT_UPDATED",
+        status: "UPDATED",
+        sessionId: req.authUser.sessionId,
+        username: req.authUser.username,
+        name: req.authUser.name,
+        role: req.authUser.role,
+        ward: req.authUser.ward,
+        details: `Cập nhật đầu mối @${found.rows[0].username}: ${registeredBy || "--"} • SĐT: ${registeredPhone || "--"} • Email: ${email || "--"}`,
+        ipAddress: ip,
+        device
+      });
+      res.json({
+        success: true,
+        message: `Đã lưu thông tin đầu mối liên hệ cho tài khoản "${found.rows[0].username}"!`
+      });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
   app.post("/api/users/:username/reset-password", requireAuth, requireAdmin, async (req, res) => {
     const targetUser = String(req.params.username || "").trim().toLowerCase();
     const newPassword = String(req.body?.newPassword || "");
@@ -1308,7 +1366,7 @@ function createApp(pool, options = {}) {
       } else if (typeFilter === "LOGOUT") {
         conditions.push(`event_type IN ('LOGOUT', 'SESSION_EXPIRED')`);
       } else if (typeFilter === "SECURITY_ADMIN") {
-        conditions.push(`event_type IN ('USER_REGISTER', 'FORCE_PW_CHANGE', 'PW_RESET', 'USER_CREATED', 'USER_DELETED', 'PERM_TOGGLED')`);
+        conditions.push(`event_type IN ('USER_REGISTER', 'USER_CONTACT_UPDATED', 'FORCE_PW_CHANGE', 'PW_RESET', 'USER_CREATED', 'USER_DELETED', 'PERM_TOGGLED')`);
       } else if (typeFilter === "LOGIN_SUCCESS" || typeFilter === "VIEW_ACCESS") {
         params.push(typeFilter);
         conditions.push(`event_type = $${params.length}`);

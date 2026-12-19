@@ -6744,6 +6744,35 @@ body.auth-locked #auth-gate-overlay {
   color: #0369a1;
   background: rgba(14, 165, 233, 0.12);
 }
+.btn-action-contact {
+  border-radius: 6px;
+  padding: 0.22rem 0.48rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+[data-theme="light"] .btn-action-contact {
+  color: #047857;
+  background: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.42);
+}
+.user-contact-snippet {
+  font-size: 0.64rem;
+  color: #cbd5e1;
+  margin-top: 0.2rem;
+  white-space: nowrap;
+}
+[data-theme="light"] .user-contact-snippet {
+  color: #1e293b;
+  font-weight: 600;
+}
 
 .auth-gate-footer-sec {
   margin-top: 1rem;
@@ -7027,6 +7056,35 @@ body.auth-locked #auth-gate-overlay {
 [data-theme="light"] .btn-action-email {
   color: #0369a1;
   background: rgba(14, 165, 233, 0.12);
+}
+.btn-action-contact {
+  border-radius: 6px;
+  padding: 0.22rem 0.48rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+[data-theme="light"] .btn-action-contact {
+  color: #047857;
+  background: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.42);
+}
+.user-contact-snippet {
+  font-size: 0.64rem;
+  color: #cbd5e1;
+  margin-top: 0.2rem;
+  white-space: nowrap;
+}
+[data-theme="light"] .user-contact-snippet {
+  color: #1e293b;
+  font-weight: 600;
 }
 
 .auth-gate-footer-sec {

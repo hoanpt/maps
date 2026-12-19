@@ -28,13 +28,13 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   
   <!-- Custom Styles (với cache buster) -->
-  <link rel="stylesheet" href="styles.css?v=5.4.0">
+  <link rel="stylesheet" href="styles.css?v=5.5.0">
   
   <!-- Fallback SHA-256 (hoạt động trên cả HTTP, HTTPS, di động, không phụ thuộc crypto.subtle) -->
   <script src="sha256.min.js"></script>
   
   <!-- Auth & Security Core -->
-  <script src="auth.js?v=5.4.0"></script>
+  <script src="auth.js?v=5.5.0"></script>
 
   <!-- Inline Critical Styles & Modal Opener (Hỗ trợ Dark & Light Mode, không xung đột giao diện) -->
   <style>
@@ -2288,7 +2288,7 @@
        MODAL: QUẢN LÝ TÀI KHOẢN TRẠM Y TẾ (ADMIN ONLY)
        ====================================================================== -->
   <div id="modal-users" class="modal-overlay">
-    <div class="modal-box" style="max-width:820px; width:96vw;">
+    <div class="modal-box" style="max-width:920px; width:96vw;">
       <div class="modal-header">
         <h3><i class="fa-solid fa-users-gear" style="color:#8b5cf6;"></i> Quản Lý Tài Khoản Hệ Thống (CDC / SYT / TYT / UBND)</h3>
         <button id="btn-close-users" class="modal-close" onclick="closeUsersModal()">&times;</button>
@@ -2313,7 +2313,7 @@
 
         <!-- Ô TÌM KIẾM TÀI KHOẢN NHANH -->
         <div style="margin-bottom:0.65rem;">
-          <input type="text" id="user-search-filter" class="form-input" placeholder="🔍 Tìm kiếm theo tài khoản (tyt_..., ubnd_...), tên đơn vị, xã/phường..." oninput="renderUsersTable(this.value)" style="font-size:0.76rem; padding:0.4rem 0.65rem; background:rgba(15,23,42,0.8); border-color:rgba(56,189,248,0.3);">
+          <input type="text" id="user-search-filter" class="form-input" placeholder="🔍 Tìm theo tài khoản, tên đơn vị, đầu mối, SĐT, email..." oninput="renderUsersTable(this.value)" style="font-size:0.76rem; padding:0.4rem 0.65rem; background:rgba(15,23,42,0.8); border-color:rgba(56,189,248,0.3);">
         </div>
 
         <div class="user-table-wrapper" style="max-height:280px; overflow-y:auto;">
@@ -2427,6 +2427,45 @@
             <i class="fa-solid fa-check"></i> Lưu Mật Khẩu
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL XEM & CẬP NHẬT THÔNG TIN ĐẦU MỐI ĐĂNG KÝ ĐƠN VỊ -->
+  <div id="modal-unit-contact" class="modal-overlay" style="z-index:100025;">
+    <div class="modal-box" style="max-width:480px; width:95vw;">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-address-card" style="color:#0ea5e9;"></i> Thông Tin Đầu Mối Đơn Vị</h3>
+        <button class="modal-close" onclick="closeUnitContactModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="padding:1.15rem 1.3rem;">
+        <div id="unit-contact-summary" class="auth-gate-preview-box" style="border-style:solid; line-height:1.55; margin-bottom:0.85rem;"></div>
+        <div id="unit-contact-msg" style="display:none;"></div>
+
+        <form onsubmit="event.preventDefault(); submitUnitContactUpdate();" style="border-top:1px solid var(--border-color); padding-top:0.8rem;">
+          <div style="font-size:0.74rem; font-weight:700; color:var(--accent-cyan); margin-bottom:0.55rem;">
+            <i class="fa-solid fa-pen-to-square"></i> Bổ sung / Cập nhật đầu mối liên hệ:
+          </div>
+          <input type="hidden" id="contact-edit-username">
+          <div class="form-group" style="margin-bottom:0.55rem;">
+            <label class="form-label" for="contact-edit-name">Họ tên cán bộ đầu mối:</label>
+            <input type="text" id="contact-edit-name" class="form-input" placeholder="Nhập họ tên người phụ trách...">
+          </div>
+          <div class="auth-gate-form-grid">
+            <div class="form-group">
+              <label class="form-label" for="contact-edit-phone">Số điện thoại:</label>
+              <input type="tel" id="contact-edit-phone" class="form-input" placeholder="Số ĐT liên hệ...">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="contact-edit-email">Email đơn vị:</label>
+              <input type="email" id="contact-edit-email" class="form-input" placeholder="email@danang.gov.vn">
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.5rem;">
+            <button type="button" class="btn-secondary" onclick="closeUnitContactModal()">Đóng</button>
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-floppy-disk"></i> Lưu Đầu Mối</button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
@@ -2736,11 +2775,11 @@
   <script src="data_epidemiology.js?v=4.7.0"></script>
   <script src="data_cdc_2026_macro.js?v=4.7.0"></script>
   <script src="data_odn_sxh.js?v=4.7.0"></script>
-  <script src="data_cdc_reports.js?v=5.1.0"></script>
+  <script src="data_cdc_reports.js?v=5.5.0"></script>
 
   <!-- 9. CORE APPLICATION LOGIC -->
-  <script src="app.js?v=5.4.0"></script>
-  <script src="tv-dashboard.js?v=5.4.0"></script>
+  <script src="app.js?v=5.5.0"></script>
+  <script src="tv-dashboard.js?v=5.5.0"></script>
 
 </body>
 </html>

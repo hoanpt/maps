@@ -6613,8 +6613,10 @@ async function syncReportsFromGoogleSheets() {
     byKey.dai.weekly2026 = res.wk; byKey.dai.cumTotal = res.total; changed = true;
   }
   if (results[5].status === "fulfilled" && byKey.vnnb) {
-    const res = aggS2(results[5].value, r => isDn(r[8]) && isPos(r[14]), r => parseReportDateStr((r[15] || "").trim() ? r[15] : ((r[12] || "").trim() ? r[12] : r[11])));
-    byKey.vnnb.weekly2026 = res.wk; byKey.vnnb.cumTotal = res.total; changed = true;
+    const res = aggS2(results[5].value, r => isDn(r[8]) && isPos(r[14]), r => parseReportDateStr((r[11] || "").trim() ? r[11] : ((r[10] || "").trim() ? r[10] : r[12])));
+    byKey.vnnb.weekly2026 = res.wk; byKey.vnnb.cumTotal = res.total;
+    byKey.vnnb.sourceNote = "Sheet DS VNNB (ca + Đà Nẵng, theo ngày nhập viện)";
+    changed = true;
   }
   if (results[6].status === "fulfilled" && byKey.hoga) {
     const res = aggS2(results[6].value, r => isDn(r[9]) && isPos(r[16]), r => parseReportDateStr(r[17]));

@@ -673,6 +673,11 @@ class SecureAuthService {
       district: user.district || "",
       canViewCaseDetails: (user.role === "ADMIN" || user.role === "SYT") ? true : !!user.canViewCaseDetails,
       mustChangePassword: !!user.mustChangePassword,
+      email: user.email || "",
+      registeredBy: user.registeredBy || "",
+      registeredPhone: user.registeredPhone || "",
+      registeredAt: user.registeredAt || null,
+      registrationStatus: user.registrationStatus || ((user.role === "ADMIN" || user.role === "SYT") ? "ACTIVE" : "UNCLAIMED"),
       sessionId,
       loggedInAt: now
     };
@@ -874,6 +879,48 @@ class SecureAuthService {
       success: false,
       message: "Chức năng gửi Email tự động chỉ hoạt động khi kết nối máy chủ Backend PostgreSQL + SMTP!"
     };
+  }
+
+  async updateUnitContact(username, { registeredBy, registeredPhone, email }) {
+    if (!this.isAdmin()) {
+      return { success: false, message: "Chỉ Quản trị viên CDC / Sở Y Tế mới có quyền cập nhật thông tin đầu mối!" };
+    }
+    const trimmedUser = String(username || "").trim().toLowerCase();
+    const cleanBy = String(registeredBy || "").trim();
+    const cleanPhone = String(registeredPhone || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      return { success: false, message: "Địa chỉ Email không hợp lệ!" };
+    }
+
+    if (this.serverMode) {
+      const resp = await this.apiFetch(`/api/users/${encodeURIComponent(trimmedUser)}/contact`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          registeredBy: cleanBy,
+          registeredPhone: cleanPhone,
+          email: cleanEmail,
+          device: this.getDeviceSummary()
+        })
+      });
+      return resp.data || { success: false, message: "Lỗi cập nhật thông tin đầu mối trên máy chủ!" };
+    }
+
+    const users = this.getUsers();
+    const idx = users.findIndex(u => u.username.toLowerCase() === trimmedUser);
+    if (idx === -1) {
+      return { success: false, message: `Không tìm thấy tài khoản "${username}"!` };
+    }
+    users[idx].registeredBy = cleanBy;
+    users[idx].registeredPhone = cleanPhone;
+    users[idx].email = cleanEmail;
+    this.saveUsers(users);
+    this.recordAuditEvent("USER_CONTACT_UPDATED", {
+      status: "UPDATED",
+      details: `Cập nhật đầu mối @${users[idx].username}: ${cleanBy || "--"} • ${cleanPhone || "--"}`
+    });
+    return { success: true, message: `Đã cập nhật đầu mối cho "${users[idx].username}" thành công!` };
   }
 
   async toggleCaseDetailsPermission(username) {
@@ -1304,7 +1351,9 @@ window.renderUsersTable = function(filterQuery = "") {
         (u.username || "").toLowerCase().includes(q) ||
         (u.name || "").toLowerCase().includes(q) ||
         (u.ward || "").toLowerCase().includes(q) ||
-        (u.email || "").toLowerCase().includes(q)
+        (u.email || "").toLowerCase().includes(q) ||
+        (u.registeredBy || "").toLowerCase().includes(q) ||
+        (u.registeredPhone || "").toLowerCase().includes(q)
       )
     : allUsers;
 
@@ -1323,16 +1372,19 @@ window.renderUsersTable = function(filterQuery = "") {
               : '<span class="user-role-badge role-tyt">TRẠM Y TẾ</span>'));
 
     const regStat = String(u.registrationStatus || "").toUpperCase();
+    const contactSnippet = (u.registeredBy || u.registeredPhone)
+      ? `<div class="user-contact-snippet"><i class="fa-solid fa-user-tie"></i> ${u.registeredBy || "Chưa ghi tên"}${u.registeredPhone ? " • " + u.registeredPhone : ""}</div>`
+      : "";
     const emailNote = u.email
       ? `<div class="user-email-note"><i class="fa-solid fa-envelope"></i> ${u.email}</div>`
       : "";
     const statusBadge = isRootCityAdmin
       ? '<span class="user-status-note">Toàn quyền</span>'
       : (regStat === "PENDING_SMTP"
-          ? `<span class="user-status-pill is-pending"><i class="fa-solid fa-paper-plane"></i> Chờ cấp Email</span>${emailNote}`
+          ? `<span class="user-status-pill is-pending"><i class="fa-solid fa-paper-plane"></i> Chờ cấp Email</span>${contactSnippet}${emailNote}`
           : (u.mustChangePassword
-              ? `<span class="user-status-pill is-default"><i class="fa-solid fa-clock-rotate-left"></i> ${regStat === "ACTIVE" ? "Đã gửi Email (chờ đổi MK)" : "Chưa đăng ký / mặc định"}</span>${emailNote}`
-              : `<span class="user-status-pill is-active"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>${emailNote}`
+              ? `<span class="user-status-pill is-default"><i class="fa-solid fa-clock-rotate-left"></i> ${regStat === "ACTIVE" ? "Đã gửi Email (chờ đổi MK)" : "Chưa đăng ký / mặc định"}</span>${contactSnippet}${emailNote}`
+              : `<span class="user-status-pill is-active"><i class="fa-solid fa-check"></i> Đã kích hoạt</span>${contactSnippet}${emailNote}`
             ));
 
     const casePermBtn = isRootCityAdmin
@@ -1351,7 +1403,10 @@ window.renderUsersTable = function(filterQuery = "") {
         ${isRootCityAdmin 
           ? '<span style="color:var(--text-dim); font-size:0.65rem;">Cố định</span>' 
           : `
-            <div style="display:inline-flex; gap:0.35rem; align-items:center; justify-content:center;">
+            <div style="display:inline-flex; gap:0.35rem; align-items:center; justify-content:center; flex-wrap:nowrap;">
+              <button type="button" class="btn-action-contact" onclick="openUnitContactModal('${u.username}')" title="Xem / cập nhật thông tin đầu mối đăng ký, SĐT & Email">
+                <i class="fa-solid fa-address-card"></i> Đầu mối
+              </button>
               <button type="button" class="btn-action-email" onclick="handleResendUnitCredentials('${u.username}', '${safeEmailAttr}')" title="Cấp mật khẩu tạm mới & gửi về Email đơn vị">
                 <i class="fa-solid fa-envelope-circle-check"></i> Gửi Email
               </button>
@@ -1494,12 +1549,13 @@ window.exportUsersListCsv = function() {
     ? window.authService._usersCache
     : window.authService.getUsers();
   const esc = (v) => `"${String(v || "").replace(/"/g, '""')}"`;
-  const header = ["STT", "Ten dang nhap", "Mat khau mac dinh", "Ten don vi", "Vai tro", "Dia ban", "Quyen xem ca benh", "Email dang ky", "Trang thai"];
+  const header = ["STT", "Ten dang nhap", "Mat khau mac dinh", "Ten don vi", "Vai tro", "Dia ban", "Quyen xem ca benh", "Dau moi dang ky", "SDT dau moi", "Email dang ky", "Thoi diem dang ky", "Trang thai"];
   const rows = [header.join(",")];
   users.forEach((u, idx) => {
     const defPw = u.role === "ADMIN" ? "admin123" : (u.role === "SYT" ? "syt123" : (u.role === "UBND" ? "ubnd123" : "tyt123"));
     const isCity = (u.role === "ADMIN" || u.role === "SYT");
     const pwNote = u.mustChangePassword || isCity ? defPw : `${defPw} (da doi MK rieng)`;
+    const regAtStr = u.registeredAt ? window.authService.formatLocalDateTime(u.registeredAt) : "";
     rows.push([
       idx + 1,
       esc(u.username),
@@ -1508,7 +1564,10 @@ window.exportUsersListCsv = function() {
       esc(u.role),
       esc(u.ward === "ALL" ? "Toàn TP Đà Nẵng" : u.ward),
       esc(u.canViewCaseDetails ? "Xem chi tiết ca bệnh" : "Chỉ xem tổng hợp & ODN SXH"),
+      esc(u.registeredBy || ""),
+      esc(u.registeredPhone || ""),
       esc(u.email || ""),
+      esc(regAtStr),
       esc(u.mustChangePassword ? "Chưa đổi pass (mặc định)" : (isCity ? "Quản trị" : "Đã kích hoạt"))
     ].join(","));
   });
@@ -2031,6 +2090,94 @@ window.handleResendUnitCredentials = async function(username, currentEmail = "")
   renderUsersTable(document.getElementById("user-search-filter")?.value || "");
 };
 
+window.openUnitContactModal = function(username) {
+  if (!window.authService?.isAdmin()) return;
+  const allUsers = (window.authService.serverMode && Array.isArray(window.authService._usersCache))
+    ? window.authService._usersCache
+    : window.authService.getUsers();
+  const u = allUsers.find(x => (x.username || "").toLowerCase() === String(username || "").toLowerCase());
+  if (!u) return;
+
+  const summary = document.getElementById("unit-contact-summary");
+  const regTimeStr = u.registeredAt ? window.authService.formatLocalDateTime(u.registeredAt) : "Chưa tự đăng ký trực tuyến";
+  const stLabel = u.registrationStatus === "ACTIVE"
+    ? "Đã kích hoạt qua đăng ký"
+    : (u.registrationStatus === "PENDING_SMTP" ? "Chờ cấp Email" : "Chưa đăng ký (mặc định)");
+  const phoneLink = u.registeredPhone
+    ? `<a href="tel:${u.registeredPhone}" style="color:var(--accent-cyan); font-weight:700; text-decoration:none;"><i class="fa-solid fa-phone"></i> ${u.registeredPhone}</a>`
+    : `<span style="opacity:0.65;">Chưa cập nhật</span>`;
+  const emailLink = u.email
+    ? `<a href="mailto:${u.email}" style="color:var(--accent-cyan); font-weight:700; text-decoration:none;"><i class="fa-solid fa-envelope"></i> ${u.email}</a>`
+    : `<span style="opacity:0.65;">Chưa cập nhật</span>`;
+
+  if (summary) {
+    summary.innerHTML = `
+      <div style="display:grid; gap:0.42rem; font-size:0.78rem;">
+        <div><b>Đơn vị:</b> ${u.name} (<code>@${u.username}</code>)</div>
+        <div><b>Địa bàn:</b> ${u.ward === "ALL" ? "Toàn TP Đà Nẵng" : u.ward} • <b>Cấp:</b> ${u.role}</div>
+        <div><b>Trạng thái kích hoạt:</b> ${stLabel}</div>
+        <div><b>Đầu mối đăng ký:</b> ${u.registeredBy ? `<b>${u.registeredBy}</b>` : '<span style="opacity:0.65;">Chưa có thông tin</span>'}</div>
+        <div><b>Số điện thoại đầu mối:</b> ${phoneLink}</div>
+        <div><b>Email nhận tài khoản:</b> ${emailLink}</div>
+        <div><b>Thời điểm đăng ký:</b> ${regTimeStr}</div>
+      </div>
+    `;
+  }
+  const uEl = document.getElementById("contact-edit-username");
+  const byEl = document.getElementById("contact-edit-name");
+  const phoneEl = document.getElementById("contact-edit-phone");
+  const mailEl = document.getElementById("contact-edit-email");
+  const msgEl = document.getElementById("unit-contact-msg");
+  if (uEl) uEl.value = u.username;
+  if (byEl) byEl.value = u.registeredBy || "";
+  if (phoneEl) phoneEl.value = u.registeredPhone || "";
+  if (mailEl) mailEl.value = u.email || "";
+  if (msgEl) msgEl.style.display = "none";
+
+  const modal = document.getElementById("modal-unit-contact");
+  if (modal) {
+    modal.classList.add("active");
+    modal.style.display = "flex";
+  }
+};
+
+window.closeUnitContactModal = function() {
+  const modal = document.getElementById("modal-unit-contact");
+  if (modal) {
+    modal.classList.remove("active");
+    modal.style.display = "none";
+  }
+};
+
+window.submitUnitContactUpdate = async function() {
+  const username = document.getElementById("contact-edit-username")?.value || "";
+  const registeredBy = document.getElementById("contact-edit-name")?.value || "";
+  const registeredPhone = document.getElementById("contact-edit-phone")?.value || "";
+  const email = document.getElementById("contact-edit-email")?.value || "";
+  const msgEl = document.getElementById("unit-contact-msg");
+
+  const res = await window.authService.updateUnitContact(username, { registeredBy, registeredPhone, email });
+  if (msgEl) {
+    msgEl.className = res.success ? "auth-feedback-success" : "auth-feedback-error";
+    msgEl.innerText = res.message || "";
+    msgEl.style.display = "block";
+  }
+  if (res.success) {
+    if (window.authService.serverMode) {
+      const resp = await window.authService.apiFetch("/api/users", { cache: "no-store" });
+      if (resp.ok && Array.isArray(resp.data?.users)) window.authService._usersCache = resp.data.users;
+    }
+    renderUsersTable(document.getElementById("user-search-filter")?.value || "");
+    window.openUnitContactModal(username);
+    const reloadedMsg = document.getElementById("unit-contact-msg");
+    if (reloadedMsg) {
+      reloadedMsg.className = "auth-feedback-success";
+      reloadedMsg.innerText = res.message;
+      reloadedMsg.style.display = "block";
+    }
+  }
+};
+
 window.openMySessionModal = function() {
   const auth = window.authService;
   const user = auth?.getCurrentUser();
@@ -2057,6 +2204,10 @@ window.openMySessionModal = function() {
         <div><b>Tài khoản:</b> <code>@${user.username}</code></div>
         <div><b>Vai trò:</b> ${roleLabel}</div>
         <div><b>Địa bàn:</b> ${user.ward === "ALL" ? "Toàn TP Đà Nẵng" : user.ward}</div>
+        ${(user.registeredBy || user.registeredPhone || user.email) ? `
+          <div><b>Đầu mối đăng ký:</b> ${user.registeredBy || "--"}${user.registeredPhone ? ` • SĐT: <b>${user.registeredPhone}</b>` : ""}</div>
+          ${user.email ? `<div><b>Email đơn vị:</b> ${user.email}</div>` : ""}
+        ` : ""}
         <div><b>Quyền xem ca bệnh cá nhân:</b> ${auth.canViewCaseDetails() ? "<span style='color:#34d399;'>Được cấp quyền</span>" : "<span style='color:#fbbf24;'>Chỉ xem tổng hợp & ODN SXH</span>"}</div>
         <div><b>Thời điểm đăng nhập:</b> ${loginStr}</div>
         <div><b>Hiệu lực phiên đến:</b> ${expStr}</div>
@@ -2130,7 +2281,7 @@ window.renderAuditLogsTable = async function() {
     filtered = allLogs.filter(item => {
       if (typeFilter === "LOGIN_FAILED" && item.eventType !== "LOGIN_FAILED" && item.eventType !== "LOCKOUT") return false;
       else if (typeFilter === "LOGOUT" && item.eventType !== "LOGOUT" && item.eventType !== "SESSION_EXPIRED") return false;
-      else if (typeFilter === "SECURITY_ADMIN" && !["USER_REGISTER", "FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
+      else if (typeFilter === "SECURITY_ADMIN" && !["USER_REGISTER", "USER_CONTACT_UPDATED", "FORCE_PW_CHANGE", "PW_RESET", "USER_CREATED", "USER_DELETED", "PERM_TOGGLED"].includes(item.eventType)) return false;
       else if (typeFilter === "LOGIN_SUCCESS" && item.eventType !== "LOGIN_SUCCESS") return false;
       else if (typeFilter === "VIEW_ACCESS" && item.eventType !== "VIEW_ACCESS") return false;
 
@@ -2175,6 +2326,7 @@ window.renderAuditLogsTable = async function() {
     LOGOUT: "Đăng xuất",
     SESSION_EXPIRED: "Hết phiên",
     USER_REGISTER: "Đăng ký đơn vị",
+    USER_CONTACT_UPDATED: "Cập nhật đầu mối",
     FORCE_PW_CHANGE: "Đổi MK lần đầu",
     PW_RESET: "Đặt lại MK",
     USER_CREATED: "Tạo tài khoản",
